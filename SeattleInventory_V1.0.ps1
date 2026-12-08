@@ -230,7 +230,8 @@ function Get-OfficeInventory {
 
     foreach ($path in $c2rPaths) {
 
-        $candidate = Get-ItemProperty -Path $path `
+        $candidate = Get-ItemProperty `
+            -Path $path `
             -ErrorAction SilentlyContinue
 
         if ($candidate -and $candidate.VersionToReport) {
@@ -336,12 +337,7 @@ function Get-OfficeInventory {
 
                 IdentificadorProduto = $releaseId
 
-                Versao = if ($c2r.VersionToReport) {
-                    $c2r.VersionToReport
-                }
-                else {
-                    'Nao identificada'
-                }
+                Versao = $c2r.VersionToReport
 
                 Arquitetura = $architecture
 
@@ -356,9 +352,7 @@ function Get-OfficeInventory {
         }
     }
 
-    # --------------------------------------------------------
     # FALLBACK: REGISTROS DE DESINSTALACAO
-    # --------------------------------------------------------
 
     if ($results.Count -eq 0) {
 
@@ -370,7 +364,8 @@ function Get-OfficeInventory {
 
         foreach ($path in $paths) {
 
-            $entries = Get-ItemProperty -Path $path `
+            $entries = Get-ItemProperty `
+                -Path $path `
                 -ErrorAction SilentlyContinue
 
             foreach ($entry in $entries) {
@@ -402,12 +397,7 @@ function Get-OfficeInventory {
 
                         IdentificadorProduto = 'Nao identificado'
 
-                        Versao = if ($entry.DisplayVersion) {
-                            $entry.DisplayVersion
-                        }
-                        else {
-                            'Nao identificada'
-                        }
+                        Versao = $entry.DisplayVersion
 
                         Arquitetura = $architecture
 
@@ -423,10 +413,6 @@ function Get-OfficeInventory {
             }
         }
     }
-
-    # --------------------------------------------------------
-    # RESULTADO
-    # --------------------------------------------------------
 
     if ($results.Count -eq 0) {
 
@@ -448,6 +434,7 @@ function Get-OfficeInventory {
 
             LocalInstalacao = $null
         }
+    }
 
     return @($results | Sort-Object Produto, Versao -Unique)
 }
@@ -460,145 +447,7 @@ function Get-OfficeInventory {
 # IDENTIFICACAO DO COMPUTADOR - V1.0.3
 # ------------------------------------------------------------
 
-function Get-ComputerInventory {
 
-    $computer = Get-CimInstance Win32_ComputerSystem `
-        -ErrorAction SilentlyContinue
-
-    $bios = Get-CimInstance Win32_BIOS `
-        -ErrorAction SilentlyContinue
-
-    $board = Get-CimInstance Win32_BaseBoard `
-        -ErrorAction SilentlyContinue
-
-    $os = Get-CimInstance Win32_OperatingSystem `
-        -ErrorAction SilentlyContinue
-
-    $product = Get-CimInstance Win32_ComputerSystemProduct `
-        -ErrorAction SilentlyContinue
-
-    $registry = Get-ItemProperty `
-        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' `
-        -ErrorAction SilentlyContinue
-
-    # --------------------------------------------------------
-    # NUMERO DE SERIE
-    # --------------------------------------------------------
-
-    $serial = Get-ValidSerialNumber $bios.SerialNumber
-
-    $serialSource = 'BIOS'
-
-    if (-not $serial) {
-
-        $serial = Get-ValidSerialNumber $product.IdentifyingNumber
-
-        $serialSource = 'SMBIOS'
-    }
-
-    if (-not $serial) {
-
-        $serial = 'NAO IDENTIFICADO'
-
-        $serialSource = 'Nenhuma fonte retornou numero valido'
-    }
-
-    # --------------------------------------------------------
-    # DELL SERVICE TAG
-    # --------------------------------------------------------
-
-    $manufacturer = ConvertTo-SafeText $computer.Manufacturer
-
-    $serviceTag = 'NAO IDENTIFICADO'
-
-    $expressServiceCode = 'NAO IDENTIFICADO'
-
-    if ($manufacturer -match 'Dell') {
-
-        $serviceTagValue = Get-ValidSerialNumber $bios.SerialNumber
-
-        if (-not $serviceTagValue) {
-
-            $serviceTagValue = Get-ValidSerialNumber $product.IdentifyingNumber
-        }
-
-        if ($serviceTagValue) {
-
-            $serviceTag = $serviceTagValue
-        }
-    }
-
-    # --------------------------------------------------------
-    # RESULTADO
-    # --------------------------------------------------------
-
-    [PSCustomObject]@{
-
-        NomeComputador = $env:COMPUTERNAME
-
-        UsuarioLogado = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-
-        Fabricante = $computer.Manufacturer
-
-        Modelo = $computer.Model
-
-        DominioOuGrupo = $computer.Domain
-
-        ParticipaDominio = $computer.PartOfDomain
-
-        NumeroSerie = $serial
-
-        OrigemNumeroSerie = $serialSource
-
-        NumeroSerieBIOS = if ($bios.SerialNumber) {
-            $bios.SerialNumber
-        }
-        else {
-            'NAO IDENTIFICADO'
-        }
-
-        IdentificadorSMBIOS = if ($product.IdentifyingNumber) {
-            $product.IdentifyingNumber
-        }
-        else {
-            'NAO IDENTIFICADO'
-        }
-
-        DellServiceTag = $serviceTag
-
-        DellExpressServiceCode = $expressServiceCode
-
-        FabricanteBIOS = $bios.Manufacturer
-
-        VersaoBIOS = $bios.SMBIOSBIOSVersion
-
-        DataBIOS = $bios.ReleaseDate
-
-        PlacaMaeFabricante = $board.Manufacturer
-
-        PlacaMaeModelo = $board.Product
-
-        PlacaMaeVersao = $board.Version
-
-        PlacaMaeNumeroSerie = $board.SerialNumber
-
-        Windows = $os.Caption
-
-        VersaoWindows = $os.Version
-
-        BuildWindows = $os.BuildNumber
-
-        Arquitetura = $os.OSArchitecture
-
-        EdicaoWindows = $registry.EditionID
-
-        DisplayVersion = $registry.DisplayVersion
-
-        DataInstalacaoWindows = $os.InstallDate
-
-        UltimoBoot = $os.LastBootUpTime
-    }
-}
 # ------------------------------------------------------------
 # IDENTIFICACAO DO COMPUTADOR
 # ------------------------------------------------------------
@@ -1574,42 +1423,13 @@ try {
     $network = Get-NetworkInventory
 
     # ------------------------------------------------------------
-# GEOLOCALIZACAO - V1.0.3
+# GEOLOCALIZACAO
 # ------------------------------------------------------------
 
-function Get-ComputerLocation {
+Write-Host ''
+Write-Host '[6/7] Identificando localizacao...' -ForegroundColor Green
 
-    $result = [PSCustomObject]@{
-
-        Disponivel = $false
-
-        Latitude = $null
-
-        Longitude = $null
-
-        PrecisaoMetros = $null
-
-        DataHora = $null
-
-        Metodo = 'NAO IDENTIFICADO'
-
-        Provedor = 'NAO IDENTIFICADO'
-
-        Cidade = 'NAO IDENTIFICADA'
-
-        Regiao = 'NAO IDENTIFICADA'
-
-        Pais = 'NAO IDENTIFICADO'
-
-        Observacao = $null
-
-        StatusServicoWindows = 'Nao verificado'
-
-        ErroWindows = $null
-
-        ErroIP = $null
-    }
-
+$location = Get-ComputerLocation
     # --------------------------------------------------------
     # VERIFICAR SERVICO DO WINDOWS
     # --------------------------------------------------------
@@ -1825,40 +1645,66 @@ function Get-ComputerLocation {
     return $result
 }
 
-    # --------------------------------------------------------
-    # MONTAGEM DO INVENTARIO
-    # --------------------------------------------------------
+    # ------------------------------------------------------------
+# MONTAGEM DO INVENTARIO
+# ------------------------------------------------------------
 
-    Write-Host ''
-    Write-Host '[7/7] Consolidando inventario...' -ForegroundColor Green
+Write-Host ''
+Write-Host '[7/7] Consolidando inventario...' -ForegroundColor Green
 
-    $finish = Get-Date
+$finish = Get-Date
 
-    $inventory = [PSCustomObject]@{
+$inventory = [PSCustomObject]@{
 
-        Produto = 'Seattle Inventory'
+    Produto = 'Seattle Inventory'
 
-        Versao = '1.0.3'
+    Versao = '1.0.4'
 
-        Desenvolvedor = 'LR Tecnologia'
+    Desenvolvedor = 'LR Tecnologia'
 
-        DataColeta = $finish.ToString('o')
+    DataColeta = $finish.ToString('o')
 
-        InicioColeta = $start.ToString('o')
+    InicioColeta = $start.ToString('o')
 
-        FimColeta = $finish.ToString('o')
+    FimColeta = $finish.ToString('o')
 
-        Modo = 'Somente leitura'
+    Modo = 'Somente leitura'
 
-        EnvioRemoto = $false
+    EnvioRemoto = $false
 
-        Identificacao = $computer
+    Identificacao = $computer
 
-        Hardware = $hardware
+    Hardware = $hardware
 
-        Software = $software
+    Software = $software
 
-        Rede = $network
+    Rede = $network
+
+    Localizacao = $location
+
+    Limitacoes = @(
+
+        'A disponibilidade das informacoes depende do hardware e dos drivers.',
+
+        'Sensores de temperatura de CPU e GPU podem nao estar disponiveis.',
+
+        'A leitura SMART depende do disco e do controlador.',
+
+        'A execucao como Administrador pode ampliar a quantidade de dados coletados.',
+
+        'A identificacao de unidades virtuais e aproximada.',
+
+        'A saude e o desgaste da bateria dependem do suporte WMI do equipamento.',
+
+        'A geolocalizacao do Windows depende das permissoes e disponibilidade do servico.',
+
+        'A geolocalizacao por IP e aproximada e nao representa a posicao fisica exata.',
+
+        'O Express Service Code somente e apresentado quando obtido por metodo confiavel.',
+
+        'Nenhuma chave de produto do Windows ou Office e coletada.'
+    )
+}
 # --------------------------------------------------------
 # GEOLOCALIZACAO
 # --------------------------------------------------------
@@ -1921,72 +1767,190 @@ $location = Get-ComputerLocation
         $encoding
     )
 
-    # --------------------------------------------------------
-    # GERAR HTML
-    # --------------------------------------------------------
+   # ============================================================
+# RELATORIO HTML
+# ============================================================
 
-    Write-Host 'Gerando relatorio HTML...' -ForegroundColor Yellow
+function New-InventoryHtml {
 
-    New-InventoryHtml `
-        -Inventory $inventory `
-        -HtmlPath $htmlPath
+    param(
+        [Parameter(Mandatory = $true)]
+        $Inventory,
 
-    # --------------------------------------------------------
-    # RESULTADO
-    # --------------------------------------------------------
+        [Parameter(Mandatory = $true)]
+        [string]$HtmlPath
+    )
 
-    Write-Host ''
-    Write-Host '================================================' -ForegroundColor Green
-    Write-Host '              INVENTARIO CONCLUIDO' -ForegroundColor Green
-    Write-Host '================================================' -ForegroundColor Green
+    $json = $Inventory | ConvertTo-Json -Depth 30
 
-    Write-Host ''
+    $encodedJson = [System.Net.WebUtility]::HtmlEncode($json)
 
-    Write-Host "Computador: $env:COMPUTERNAME"
+    $html = @"
+<!DOCTYPE html>
+<html lang="pt-BR">
 
-    Write-Host "Fabricante: $($computer.Fabricante)"
+<head>
 
-    Write-Host "Modelo: $($computer.Modelo)"
+<meta charset="UTF-8">
 
-    Write-Host "Numero de serie: $($computer.NumeroSerie)"
+<meta name="viewport" content="width=device-width, initial-scale=1">
 
-    Write-Host "Service Tag Dell: $($computer.DellServiceTag)"
+<title>Seattle Inventory - LR Tecnologia</title>
 
-    Write-Host "Processadores: $(@($hardware.Processadores).Count)"
+<style>
 
-    Write-Host "Modulos RAM: $(@($hardware.MemoriaRAM).Count)"
-
-    Write-Host "Discos fisicos: $(@($hardware.DiscosFisicos).Count)"
-
-    Write-Host "Volumes: $(@($hardware.Volumes).Count)"
-
-    Write-Host "Programas: $(@($software.ProgramasInstalados).Count)"
-
-    Write-Host "Produtos Office: $(@($software.MicrosoftOffice).Count)"
-
-    Write-Host "Adaptadores de rede: $(@($network.Adaptadores).Count)"
-
-    Write-Host "Impressoras: $(@($network.Impressoras).Count)"
-
-    Write-Host "Portas TCP: $(@($network.PortasTCPEmEscuta).Count)"
-
-    if ($location.Disponivel) {
-
-    Write-Host "Geolocalizacao: $($location.Metodo)" -ForegroundColor Green
-
-    Write-Host "Localidade: $($location.Cidade) / $($location.Regiao) / $($location.Pais)"
-
-    Write-Host "Latitude: $($location.Latitude)"
-
-    Write-Host "Longitude: $($location.Longitude)"
+body {
+    font-family: Arial, sans-serif;
+    background: #f1f5f9;
+    color: #1e293b;
+    margin: 0;
+    padding: 30px;
 }
-else {
 
-    Write-Host 'Geolocalizacao: NAO IDENTIFICADA' -ForegroundColor Yellow
+.container {
+    max-width: 1200px;
+    margin: auto;
+}
 
-    Write-Host "Windows: $($location.ErroWindows)"
+header {
+    background: #0f172a;
+    color: white;
+    padding: 25px;
+    border-radius: 10px;
+    margin-bottom: 20px;
+}
 
-    Write-Host "IP: $($location.ErroIP)"
+h1 {
+    margin: 0;
+}
+
+.card {
+    background: white;
+    padding: 20px;
+    border-radius: 10px;
+    margin-bottom: 20px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.06);
+}
+
+pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+button {
+    padding: 10px 18px;
+    background: #2563eb;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+button:hover {
+    background: #1d4ed8;
+}
+
+footer {
+    margin-top: 30px;
+    color: #64748b;
+    font-size: 12px;
+    text-align: center;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="container">
+
+<header>
+
+<h1>Seattle Inventory</h1>
+
+<p>LR Tecnologia</p>
+
+<p>Inventário computacional</p>
+
+</header>
+
+<div class="card">
+
+<h2>Resumo do equipamento</h2>
+
+<p><strong>Computador:</strong> $($Inventory.Identificacao.NomeComputador)</p>
+
+<p><strong>Fabricante:</strong> $($Inventory.Identificacao.Fabricante)</p>
+
+<p><strong>Modelo:</strong> $($Inventory.Identificacao.Modelo)</p>
+
+<p><strong>Número de série:</strong> $($Inventory.Identificacao.NumeroSerie)</p>
+
+<p><strong>Windows:</strong> $($Inventory.Identificacao.Windows)</p>
+
+<p><strong>Versão:</strong> $($Inventory.Versao)</p>
+
+<p><strong>Data:</strong> $($Inventory.DataColeta)</p>
+
+</div>
+
+<div class="card">
+
+<h2>Inventário completo</h2>
+
+<button onclick="baixarJSON()">Baixar JSON</button>
+
+<pre id="dados">$encodedJson</pre>
+
+</div>
+
+<footer>
+
+Desenvolvido por Leonardo M. Batista<br>
+
+LR Tecnologia
+
+</footer>
+
+</div>
+
+<script>
+
+function baixarJSON() {
+
+    var dados = document.getElementById('dados').innerText;
+
+    var blob = new Blob([dados], {
+        type: 'application/json'
+    });
+
+    var link = document.createElement('a');
+
+    link.href = URL.createObjectURL(blob);
+
+    link.download = 'SeattleInventory.json';
+
+    link.click();
+
+    URL.revokeObjectURL(link.href);
+}
+
+</script>
+
+</body>
+</html>
+"@
+
+    $encoding = New-Object System.Text.UTF8Encoding($false)
+
+    [System.IO.File]::WriteAllText(
+        $HtmlPath,
+        $html,
+        $encoding
+    )
 }
 
     # --------------------------------------------------------
@@ -2030,7 +1994,7 @@ else {
     }
 
     Write-Host ''
-    Write-Host 'Nenhum relatorio foi transmitido para servidores remotos.' -ForegroundColor Green
+    Write-Host 'Arquivos armazenados localmente.' -ForegroundColor Green
 
     Write-Host 'Inventario finalizado.' -ForegroundColor Green
 
