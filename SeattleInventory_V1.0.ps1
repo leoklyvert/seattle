@@ -277,6 +277,15 @@ function Get-ComputerInventory {
     }
 }
 
+function Format-CimDate {
+    param($DateValue)
+    if ($null -eq $DateValue) { return $null }
+    if ($DateValue -is [datetime]) { return $DateValue.ToString('yyyy-MM-dd HH:mm:ss') }
+    return (ConvertTo-SafeText $DateValue)
+}
+
+
+
 function Get-HardwareInventory {
     Write-Host '  Processador...' -ForegroundColor Gray
     $cpu = @(Get-CimInstance Win32_Processor -Property Name, Manufacturer, NumberOfCores, NumberOfLogicalProcessors, CurrentClockSpeed, MaxClockSpeed, SocketDesignation |
@@ -816,15 +825,13 @@ function New-InventoryHtml {
         [Parameter(Mandatory = $true)] [string]$DownloadFileName
     )
 
-    # Sanitizacao XSS em todos os campos renderizados no HTML
-    $encodedJson    = Get-HtmlEncoded $JsonContent
-    $compName       = Get-HtmlEncoded $Inventory.Identificacao.NomeComputador
-    $manufacturer   = Get-HtmlEncoded $Inventory.Identificacao.Fabricante
-    $model          = Get-HtmlEncoded $Inventory.Identificacao.Modelo
-    $serial         = Get-HtmlEncoded $Inventory.Identificacao.NumeroSerie
-    $windowsVer     = Get-HtmlEncoded $Inventory.Identificacao.Windows
-    $scriptVer      = Get-HtmlEncoded $Inventory.Versao
+    $compName = Get-HtmlEncoded $Inventory.Identificacao.NomeComputador
+    $scriptVer = Get-HtmlEncoded $Inventory.Versao
     $collectionDate = Get-HtmlEncoded $Inventory.DataColeta
+    $duration = Get-HtmlEncoded "$($Inventory.DuracaoSeg)s"
+
+    # Escapa apenas '</' para impedir fechamento prematuro da tag <script type="application/json">
+    $safeJsonForScript = $JsonContent -replace '</', '<\/'
 
     $html = @"
 <!DOCTYPE html>
@@ -835,59 +842,347 @@ function New-InventoryHtml {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
 <title>Seattle Inventory - $compName</title>
 <style>
-    body { font-family: 'Segoe UI', Arial, sans-serif; background: #f1f5f9; color: #1e293b; margin: 0; padding: 30px; }
-    .container { max-width: 1200px; margin: auto; }
-    header { background: #0f172a; color: white; padding: 25px; border-radius: 10px; margin-bottom: 20px; }
-    h1 { margin: 0 0 6px 0; }
-    header p { margin: 2px 0; color: #cbd5e1; }
-    .card { background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-    .field { background: #f8fafc; padding: 10px 14px; border-radius: 6px; border-left: 3px solid #2563eb; }
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; background: #0f172a; color: #e2e8f0; padding: 16px; border-radius: 8px; max-height: 600px; overflow-y: auto; }
-    button { padding: 10px 18px; background: #2563eb; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; margin-bottom: 12px; }
-    button:hover { background: #1d4ed8; }
-    footer { margin-top: 30px; color: #64748b; font-size: 12px; text-align: center; }
+    :root {
+        --bg: #f1f5f9; --surface: #ffffff; --primary: #0f172a; --accent: #2563eb;
+        --accent-hover: #1d4ed8; --text: #1e293b; --muted: #64748b; --border: #e2e8f0;
+        --ok-bg: #dcfce7; --ok-text: #166534; --warn-bg: #fef9c3; --warn-text: #854d0e;
+        --err-bg: #fee2e2; --err-text: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 24px; line-height: 1.45; }
+    .container { max-width: 1360px; margin: auto; }
+    header { background: var(--primary); color: #fff; padding: 24px 28px; border-radius: 12px; margin-bottom: 20px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
+    header h1 { margin: 0; font-size: 24px; letter-spacing: -0.3px; }
+    header .sub { color: #94a3b8; font-size: 13px; margin-top: 4px; }
+    .header-actions { display: flex; gap: 10px; align-items: center; }
+    .btn { padding: 10px 16px; background: var(--accent); color: #fff; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; transition: background .15s; }
+    .btn:hover { background: var(--accent-hover); }
+    .btn-secondary { background: #334155; }
+    .btn-secondary:hover { background: #475569; }
+
+    /* KPIs */
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .kpi { background: var(--surface); padding: 16px 18px; border-radius: 10px; border: 1px solid var(--border); box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+    .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 700; }
+    .kpi .value { font-size: 17px; font-weight: 700; color: var(--primary); margin-top: 4px; word-break: break-word; }
+    .kpi .detail { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+    /* Abas */
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; border-bottom: 2px solid var(--border); padding-bottom: 10px; }
+    .tab-btn { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; }
+    .tab-btn:hover { background: #e2e8f0; }
+    .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Cards & Tabelas */
+    .card { background: var(--surface); padding: 20px; border-radius: 10px; border: 1px solid var(--border); margin-bottom: 18px; box-shadow: 0 1px 4px rgba(0,0,0,.04); }
+    .card h2 { margin: 0 0 14px 0; font-size: 17px; color: var(--primary); border-bottom: 1px solid var(--border); padding-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+    .kv-item { background: #f8fafc; padding: 10px 12px; border-radius: 6px; border-left: 3px solid var(--accent); font-size: 13px; }
+    .kv-item strong { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; margin-bottom: 2px; }
+
+    .search-box { width: 100%; max-width: 380px; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; margin-bottom: 12px; }
+    .table-wrap { overflow-x: auto; max-height: 520px; border: 1px solid var(--border); border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+    th { background: #f8fafc; color: var(--primary); font-weight: 700; padding: 10px 12px; border-bottom: 2px solid var(--border); position: sticky; top: 0; z-index: 1; }
+    td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tr:hover td { background: #f8fafc; }
+
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-ok { background: var(--ok-bg); color: var(--ok-text); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-text); }
+    .badge-err { background: var(--err-bg); color: var(--err-text); }
+    .badge-neutral { background: #e2e8f0; color: #334155; }
+
+    .bar-bg { width: 100%; background: #e2e8f0; height: 8px; border-radius: 999px; overflow: hidden; margin-top: 4px; }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .bar-fill.warn { background: #eab308; }
+    .bar-fill.crit { background: #dc2626; }
+
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; background: #0f172a; color: #e2e8f0; padding: 16px; border-radius: 8px; max-height: 620px; overflow-y: auto; margin: 0; }
+    footer { margin-top: 28px; color: var(--muted); font-size: 12px; text-align: center; }
+    @media print { .tabs, .header-actions, .search-box { display: none !important; } .tab-panel { display: block !important; } }
 </style>
 </head>
 <body>
 <div class="container">
     <header>
-        <h1>Seattle Inventory</h1>
-        <p>LR Tecnologia &bull; Inventario Computacional</p>
+        <div>
+            <h1>Seattle Inventory &mdash; $compName</h1>
+            <div class="sub">LR Tecnologia &bull; Versao $scriptVer &bull; Coletado em $collectionDate ($duration)</div>
+        </div>
+        <div class="header-actions">
+            <button class="btn btn-secondary" onclick="window.print()">Imprimir / PDF</button>
+            <button class="btn" onclick="baixarJSON()">Baixar JSON</button>
+        </div>
     </header>
 
-    <div class="card">
-        <h2>Resumo do Equipamento</h2>
-        <div class="grid">
-            <div class="field"><strong>Computador:</strong><br>$compName</div>
-            <div class="field"><strong>Fabricante:</strong><br>$manufacturer</div>
-            <div class="field"><strong>Modelo:</strong><br>$model</div>
-            <div class="field"><strong>Numero de Serie:</strong><br>$serial</div>
-            <div class="field"><strong>Sistema Operacional:</strong><br>$windowsVer</div>
-            <div class="field"><strong>Versao / Data:</strong><br>$scriptVer &bull; $collectionDate</div>
+    <div id="kpi-container" class="kpi-grid"></div>
+
+    <nav class="tabs" id="tab-bar">
+        <button class="tab-btn active" data-tab="tab-geral">Identificacao &amp; Sistema</button>
+        <button class="tab-btn" data-tab="tab-hardware">Hardware &amp; Discos</button>
+        <button class="tab-btn" data-tab="tab-software">Software, Office &amp; Seguranca</button>
+        <button class="tab-btn" data-tab="tab-rede">Rede &amp; Portas</button>
+        <button class="tab-btn" data-tab="tab-local">Localizacao</button>
+        <button class="tab-btn" data-tab="tab-json">JSON Bruto</button>
+    </nav>
+
+    <section id="tab-geral" class="tab-panel active"></section>
+    <section id="tab-hardware" class="tab-panel"></section>
+    <section id="tab-software" class="tab-panel"></section>
+    <section id="tab-rede" class="tab-panel"></section>
+    <section id="tab-local" class="tab-panel"></section>
+    <section id="tab-json" class="tab-panel">
+        <div class="card">
+            <h2>Dados Completos Serializados (JSON)</h2>
+            <pre id="raw-json-view"></pre>
         </div>
-    </div>
+    </section>
 
-    <div class="card">
-        <h2>Inventario Completo (JSON)</h2>
-        <button onclick="baixarJSON()">Baixar Arquivo JSON</button>
-        <pre id="dados">$encodedJson</pre>
-    </div>
-
-    <footer>
-        Desenvolvido por Leonardo M. Batista &bull; LR Tecnologia
-    </footer>
+    <footer>Desenvolvido por Leonardo M. Batista &bull; LR Tecnologia &bull; Modo Somente Leitura</footer>
 </div>
+
+<script id="inventory-data" type="application/json">$safeJsonForScript</script>
 <script>
-function baixarJSON() {
-    var dados = document.getElementById('dados').textContent;
-    var blob = new Blob([dados], { type: 'application/json;charset=utf-8' });
-    var link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = '$DownloadFileName';
-    link.click();
-    URL.revokeObjectURL(link.href);
-}
+(function() {
+    var rawText = document.getElementById('inventory-data').textContent;
+    var data = JSON.parse(rawText);
+    document.getElementById('raw-json-view').textContent = JSON.stringify(data, null, 2);
+
+    function esc(val) {
+        if (val === null || val === undefined || val === '') return '<span style="color:#94a3b8">N/D</span>';
+        var div = document.createElement('div');
+        div.textContent = String(val);
+        return div.innerHTML;
+    }
+
+    function arr(v) { return Array.isArray(v) ? v : (v ? [v] : []); }
+
+    function makeKvGrid(obj, labels) {
+        var html = '<div class="kv-grid">';
+        Object.keys(labels).forEach(function(k) {
+            var val = obj ? obj[k] : null;
+            if (typeof val === 'boolean') val = val ? 'Sim' : 'Nao';
+            html += '<div class="kv-item"><strong>' + esc(labels[k]) + '</strong>' + esc(val) + '</div>';
+        });
+        return html + '</div>';
+    }
+
+    function makeTable(rows, columns, searchId) {
+        rows = arr(rows);
+        if (!rows.length) return '<p style="color:#64748b;font-size:13px;">Nenhum registro encontrado.</p>';
+        var tableId = 'tbl_' + Math.random().toString(36).slice(2, 9);
+        var html = '';
+        if (searchId) {
+            html += '<input type="text" class="search-box" placeholder="Filtrar nesta tabela..." oninput="filtrarTabela(this, \'' + tableId + '\')">';
+        }
+        html += '<div class="table-wrap"><table id="' + tableId + '"><thead><tr>';
+        columns.forEach(function(c) { html += '<th>' + esc(c.label) + '</th>'; });
+        html += '</tr></thead><tbody>';
+        rows.forEach(function(r) {
+            html += '<tr>';
+            columns.forEach(function(c) {
+                var cell = c.render ? c.render(r) : esc(r[c.key]);
+                html += '<td>' + cell + '</td>';
+            });
+            html += '</tr>';
+        });
+        return html + '</tbody></table></div>';
+    }
+
+    // KPIs Superiores
+    var id = data.Identificacao || {};
+    var hw = data.Hardware || {};
+    var sw = data.Software || {};
+    var net = data.Rede || {};
+    var cpus = arr(hw.Processadores);
+    var rams = arr(hw.MemoriaRAM);
+    var totalRam = rams.reduce(function(acc, m) { return acc + (Number(m.CapacidadeGB) || 0); }, 0);
+    var mainDisk = arr(hw.Volumes)[0];
+
+    var kpis = [
+        { label: 'Equipamento', value: (id.Fabricante || '') + ' ' + (id.Modelo || ''), detail: 'S/N / Tag: ' + (id.NumeroSerie || 'N/D') },
+        { label: 'Sistema Operacional', value: id.Windows || 'N/D', detail: 'Build ' + (id.BuildWindows || '') + ' (' + (id.DisplayVersion || '') + ')' },
+        { label: 'Processador & RAM', value: totalRam ? totalRam + ' GB RAM' : 'N/D', detail: cpus[0] ? cpus[0].Modelo : 'CPU N/D' },
+        { label: 'Armazenamento Principal', value: mainDisk ? (mainDisk.LivreGB + ' GB livres / ' + mainDisk.CapacidadeGB + ' GB') : 'N/D', detail: mainDisk ? ('Unidade ' + mainDisk.Unidade + ' (' + mainDisk.OcupadoPercentual + '% usado)') : '' },
+        { label: 'Software & Rede', value: arr(sw.ProgramasInstalados).length + ' programas', detail: arr(net.Adaptadores).length + ' adaptadores ativos' }
+    ];
+    document.getElementById('kpi-container').innerHTML = kpis.map(function(k) {
+        return '<div class="kpi"><div class="label">' + esc(k.label) + '</div><div class="value">' + esc(k.value) + '</div><div class="detail">' + esc(k.detail) + '</div></div>';
+    }).join('');
+
+    // ABA 1: Identificacao
+    document.getElementById('tab-geral').innerHTML =
+        '<div class="card"><h2>Identificacao do Equipamento e BIOS</h2>' + makeKvGrid(id, {
+            NomeComputador: 'Hostname', UsuarioLogado: 'Usuario Logado', Fabricante: 'Fabricante',
+            Modelo: 'Modelo', NumeroSerie: 'Numero de Serie', DellServiceTag: 'Dell Service Tag',
+            DominioOuGrupo: 'Dominio / Grupo', ParticipaDominio: 'Em Dominio',
+            PlacaMaeFabricante: 'Placa-Mae Fabricante', PlacaMaeModelo: 'Placa-Mae Modelo',
+            FabricanteBIOS: 'Fabricante BIOS', VersaoBIOS: 'Versao BIOS', DataBIOS: 'Data BIOS'
+        }) + '</div>' +
+        '<div class="card"><h2>Sistema Operacional</h2>' + makeKvGrid(id, {
+            Windows: 'Edicao / Sistema', VersaoWindows: 'Versao Kernel', BuildWindows: 'Build',
+            DisplayVersion: 'Release (DisplayVersion)', Arquitetura: 'Arquitetura',
+            DataInstalacaoWindows: 'Data de Instalacao', UltimoBoot: 'Ultimo Boot'
+        }) + '</div>';
+
+    // ABA 2: Hardware
+    var htmlHw = '';
+    htmlHw += '<div class="card"><h2>Processadores</h2>' + makeTable(hw.Processadores, [
+        { key: 'Modelo', label: 'Modelo' }, { key: 'Nucleos', label: 'Nucleos' },
+        { key: 'ProcessadoresLogicos', label: 'Threads' }, { key: 'FrequenciaMaximaMHz', label: 'Clock Max (MHz)' },
+        { key: 'Soquete', label: 'Soquete' }
+    ]) + '</div>';
+
+    htmlHw += '<div class="card"><h2>Memoria RAM (' + totalRam + ' GB Total)</h2>' + makeTable(hw.MemoriaRAM, [
+        { key: 'Slot', label: 'Slot' }, { key: 'Fabricante', label: 'Fabricante' },
+        { key: 'CapacidadeGB', label: 'Capacidade (GB)' }, { key: 'Tipo', label: 'Tipo' },
+        { key: 'VelocidadeConfiguradaMHz', label: 'Velocidade (MHz)' }, { key: 'PartNumber', label: 'Part Number' },
+        { key: 'NumeroSerie', label: 'Serie' }
+    ]) + '</div>';
+
+    htmlHw += '<div class="card"><h2>Volumes Logicos</h2>' + makeTable(hw.Volumes, [
+        { key: 'Unidade', label: 'Unidade' }, { key: 'Nome', label: 'Rotulo' },
+        { key: 'SistemaArquivos', label: 'FS' }, { key: 'CapacidadeGB', label: 'Total (GB)' },
+        { key: 'LivreGB', label: 'Livre (GB)' },
+        { label: 'Ocupacao', render: function(r) {
+            var pct = Number(r.OcupadoPercentual) || 0;
+            var cls = pct >= 90 ? 'crit' : (pct >= 75 ? 'warn' : '');
+            return pct + '%<div class="bar-bg"><div class="bar-fill ' + cls + '" style="width:' + pct + '%"></div></div>';
+        }}
+    ]) + '</div>';
+
+    htmlHw += '<div class="card"><h2>Discos Fisicos &amp; Saude SMART</h2>' + makeTable(hw.DiscosFisicos, [
+        { key: 'Modelo', label: 'Modelo' }, { key: 'Interface', label: 'Interface' },
+        { key: 'CapacidadeGB', label: 'Capacidade (GB)' }, { key: 'Firmware', label: 'Firmware' },
+        { key: 'NumeroSerie', label: 'Serie' }, { key: 'Status', label: 'Status' }
+    ]) + '<br>' + makeTable(hw.SaudeDiscos, [
+        { key: 'Nome', label: 'Disco' }, { key: 'TipoMidia', label: 'Midia' },
+        { label: 'Saude', render: function(r) {
+            var ok = r.Saude === 'Healthy';
+            return '<span class="badge ' + (ok ? 'badge-ok' : 'badge-warn') + '">' + esc(r.Saude) + '</span>';
+        }},
+        { key: 'TemperaturaC', label: 'Temp (C)' }, { key: 'HorasLigado', label: 'Horas Ligado' }
+    ]) + '</div>';
+
+    htmlHw += '<div class="card"><h2>Placas de Video, Monitores e Bateria</h2>' + makeTable(hw.PlacasVideo, [
+        { key: 'Nome', label: 'GPU' }, { key: 'DriverVersao', label: 'Driver' },
+        { key: 'Resolucao', label: 'Resolucao' }, { key: 'MemoriaRelatadaGB', label: 'VRAM (GB)' }
+    ]) + '<br>' + makeTable(hw.Monitores, [
+        { key: 'Fabricante', label: 'Monitor Fabricante' }, { key: 'Modelo', label: 'Modelo' },
+        { key: 'NumeroSerie', label: 'Serie' }
+    ]) + '<br>' + makeTable(hw.Baterias, [
+        { key: 'Nome', label: 'Bateria' }, { key: 'Status', label: 'Status' },
+        { key: 'CargaPercentual', label: 'Carga (%)' }, { key: 'TempoRestanteMinutos', label: 'Autonomia Est. (min)' }
+    ]) + '</div>';
+
+    document.getElementById('tab-hardware').innerHTML = htmlHw;
+
+    // ABA 3: Software & Seguranca
+    var htmlSw = '';
+    htmlSw += '<div class="card"><h2>Seguranca, Licenciamento e Microsoft Office</h2>' +
+        makeTable(sw.Antivirus, [
+            { key: 'Nome', label: 'Antivirus' }, { key: 'Caminho', label: 'Executavel' }, { key: 'EstadoBruto', label: 'Codigo Estado' }
+        ]) + '<br>' +
+        makeTable(sw.Firewall, [
+            { key: 'Perfil', label: 'Perfil Firewall' },
+            { label: 'Estado', render: function(r) {
+                return r.Habilitado ? '<span class="badge badge-ok">Ativo</span>' : '<span class="badge badge-err">Desativado</span>';
+            }},
+            { key: 'AcaoEntrada', label: 'Entrada' }, { key: 'AcaoSaida', label: 'Saida' }
+        ]) + '<br>' +
+        makeTable(sw.LicenciamentoWindows, [
+            { key: 'Produto', label: 'Licenca Windows' },
+            { label: 'Status', render: function(r) {
+                var ok = r.EstadoAtivacao === 'Licenciado';
+                return '<span class="badge ' + (ok ? 'badge-ok' : 'badge-warn') + '">' + esc(r.EstadoAtivacao) + '</span>';
+            }}
+        ]) + '<br>' +
+        makeTable(sw.MicrosoftOffice, [
+            { key: 'Produto', label: 'Microsoft Office' }, { key: 'Versao', label: 'Versao' },
+            { key: 'Arquitetura', label: 'Arquitetura' }, { key: 'Idioma', label: 'Idioma' },
+            { key: 'TecnologiaInstalacao', label: 'Instalacao' }
+        ]) + '</div>';
+
+    htmlSw += '<div class="card"><h2>Programas Instalados (' + arr(sw.ProgramasInstalados).length + ')</h2>' +
+        makeTable(sw.ProgramasInstalados, [
+            { key: 'Nome', label: 'Programa' }, { key: 'Versao', label: 'Versao' },
+            { key: 'Fabricante', label: 'Fabricante' }, { key: 'DataInstalacao', label: 'Data' }
+        ], true) + '</div>';
+
+    htmlSw += '<div class="card"><h2>Atualizacoes do Windows (HotFixes)</h2>' +
+        makeTable(sw.AtualizacoesInstaladas, [
+            { key: 'KB', label: 'KB' }, { key: 'Descricao', label: 'Tipo' },
+            { key: 'InstaladoPor', label: 'Instalado Por' }, { key: 'DataInstalacao', label: 'Data' }
+        ], true) + '</div>';
+
+    document.getElementById('tab-software').innerHTML = htmlSw;
+
+    // ABA 4: Rede
+    var htmlNet = '';
+    htmlNet += '<div class="card"><h2>Adaptadores de Rede Ativos</h2>' + makeTable(net.Adaptadores, [
+        { key: 'Descricao', label: 'Adaptador' }, { key: 'MAC', label: 'MAC' },
+        { label: 'IPs', render: function(r) { return esc(arr(r.EnderecosIP).join(', ')); } },
+        { label: 'Gateway', render: function(r) { return esc(arr(r.Gateway).join(', ')); } },
+        { label: 'DNS', render: function(r) { return esc(arr(r.DNS).join(', ')); } },
+        { label: 'DHCP', render: function(r) { return r.DHCP ? 'Sim (' + esc(r.ServidorDHCP) + ')' : 'Estatico'; } }
+    ]) + '</div>';
+
+    htmlNet += '<div class="card"><h2>Portas TCP em Escuta (' + arr(net.PortasTCPEmEscuta).length + ')</h2>' + makeTable(net.PortasTCPEmEscuta, [
+        { key: 'EnderecoLocal', label: 'Endereco Local' }, { key: 'Porta', label: 'Porta' },
+        { key: 'PID', label: 'PID' }, { key: 'Processo', label: 'Processo' }
+    ], true) + '</div>';
+
+    htmlNet += '<div class="card"><h2>Dispositivos Conhecidos na Rede (Cache ARP/NDP) &amp; Compartilhamentos</h2>' +
+        makeTable(net.DispositivosConhecidosNaRede, [
+            { key: 'Interface', label: 'Interface' }, { key: 'IP', label: 'IP' },
+            { key: 'MAC', label: 'MAC' }, { key: 'Estado', label: 'Estado' }
+        ], true) + '<br>' +
+        makeTable(net.Compartilhamentos, [
+            { key: 'Nome', label: 'Compartilhamento' }, { key: 'Caminho', label: 'Caminho Local' },
+            { key: 'Descricao', label: 'Descricao' }
+        ]) + '</div>';
+
+    document.getElementById('tab-rede').innerHTML = htmlNet;
+
+    // ABA 5: Localizacao
+    var loc = data.Localizacao || {};
+    document.getElementById('tab-local').innerHTML = '<div class="card"><h2>Geolocalizacao do Equipamento</h2>' + makeKvGrid(loc, {
+        Disponivel: 'Localizacao Obtida', Metodo: 'Metodo', Provedor: 'Provedor',
+        StatusServicoWindows: 'Servico Windows (lfsvc)', Latitude: 'Latitude', Longitude: 'Longitude',
+        PrecisaoMetros: 'Precisao (metros)', Cidade: 'Cidade', Regiao: 'Estado / Regiao',
+        Pais: 'Pais', DataHora: 'Timestamp', Observacao: 'Observacao',
+        ErroWindows: 'Log Windows', ErroIP: 'Log IP'
+    }) + '</div>';
+
+    // Navegacao entre abas
+    document.getElementById('tab-bar').addEventListener('click', function(e) {
+        if (!e.target.classList.contains('tab-btn')) return;
+        document.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
+        document.querySelectorAll('.tab-panel').forEach(function(p) { p.classList.remove('active'); });
+        e.target.classList.add('active');
+        document.getElementById(e.target.getAttribute('data-tab')).classList.add('active');
+    });
+
+    window.filtrarTabela = function(input, tableId) {
+        var term = input.value.toLowerCase();
+        var rows = document.getElementById(tableId).querySelectorAll('tbody tr');
+        rows.forEach(function(tr) {
+            tr.style.display = tr.textContent.toLowerCase().indexOf(term) > -1 ? '' : 'none';
+        });
+    };
+
+    window.baixarJSON = function() {
+        var blob = new Blob([rawText], { type: 'application/json;charset=utf-8' });
+        var link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = '$DownloadFileName';
+        link.click();
+        URL.revokeObjectURL(link.href);
+    };
+})();
 </script>
 </body>
 </html>
