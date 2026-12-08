@@ -1,7 +1,7 @@
 # ============================================================
-# SEATTLE INVENTORY V2.2.1
+# SEATTLE INVENTORY V2.2.2
 # LR Tecnologia
-# Auditoria Completa, Diagnostico Profundo de Memoria RAM, Rede/Wi-Fi (PT-BR/EN), Speedtest Nacional e Motor de Saude
+# Auditoria Completa, Diagnostico Profundo de Memoria RAM, Leitura Nativa Wi-Fi (wlanapi), Speedtest Nacional e Motor de Saude
 #
 # Compatibilidade: Windows 10/11 | PowerShell 5.1+
 # Modo: Somente Leitura | Execucao Local
@@ -112,6 +112,17 @@ function Get-WifiFrequencyFromChannel {
     return 'N/D';
 };
 
+function Convert-FrequencyKhzToChannel {
+    param([uint32]$FreqKhz);
+    if ($FreqKhz -le 0) { return $null; };
+    $mhz = [int]($FreqKhz / 1000);
+    if ($mhz -eq 2484) { return 14; };
+    if ($mhz -ge 2412 -and $mhz -le 2472) { return [int](($mhz - 2407) / 5); };
+    if ($mhz -ge 5160 -and $mhz -le 5885) { return [int](($mhz - 5000) / 5); };
+    if ($mhz -ge 5955 -and $mhz -le 7115) { return [int](($mhz - 5950) / 5); };
+    return $null;
+};
+
 function Invoke-NetshOemLines {
     param([string]$Arguments);
     try {
@@ -139,6 +150,172 @@ function Invoke-NetshOemLines {
         };
     } catch {};
     return @();
+};
+
+function Get-NativeWlanApiData {
+    $nativeCode = @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class SeattleWlanReader {
+    [DllImport("wlanapi.dll")]
+    public static extern uint WlanOpenHandle(uint dwClientVersion, IntPtr pReserved, out uint pdwNegotiatedVersion, out IntPtr phClientHandle);
+
+    [DllImport("wlanapi.dll")]
+    public static extern uint WlanCloseHandle(IntPtr hClientHandle, IntPtr pReserved);
+
+    [DllImport("wlanapi.dll")]
+    public static extern uint WlanEnumInterfaces(IntPtr hClientHandle, IntPtr pReserved, out IntPtr ppInterfaceList);
+
+    [DllImport("wlanapi.dll")]
+    public static extern uint WlanQueryInterface(IntPtr hClientHandle, [MarshalAs(UnmanagedType.LPStruct)] Guid pInterfaceGuid, int OpCode, IntPtr pReserved, out uint pdwDataSize, out IntPtr ppData, out int pWlanOpcodeValueType);
+
+    [DllImport("wlanapi.dll")]
+    public static extern void WlanFreeMemory(IntPtr pMemory);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WLAN_INTERFACE_INFO {
+        public Guid InterfaceGuid;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string strInterfaceDescription;
+        public int isState;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DOT11_SSID {
+        public uint uSSIDLength;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] ucSSID;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WLAN_ASSOCIATION_ATTRIBUTES {
+        public DOT11_SSID dot11Ssid;
+        public int dot11BssType;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 6)]
+        public byte[] dot11Bssid;
+        public int dot11PhyType;
+        public uint uDot11PhyIndex;
+        public uint wlanSignalQuality;
+        public uint ulRxRate;
+        public uint ulTxRate;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WLAN_CONNECTION_ATTRIBUTES {
+        public int isState;
+        public int wlanConnectionMode;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string strProfileName;
+        public WLAN_ASSOCIATION_ATTRIBUTES wlanAssociationAttributes;
+    }
+
+    public static string GetActiveConnectionJson() {
+        uint ver;
+        IntPtr handle;
+        if (WlanOpenHandle(2, IntPtr.Zero, out ver, out handle) != 0) return "";
+        try {
+            IntPtr pIfList;
+            if (WlanEnumInterfaces(handle, IntPtr.Zero, out pIfList) != 0) return "";
+            try {
+                int count = Marshal.ReadInt32(pIfList, 0);
+                IntPtr pItem = new IntPtr(pIfList.ToInt64() + 8);
+                int itemSize = Marshal.SizeOf(typeof(WLAN_INTERFACE_INFO));
+                for (int i = 0; i < count; i++) {
+                    WLAN_INTERFACE_INFO info = (WLAN_INTERFACE_INFO)Marshal.PtrToStructure(pItem, typeof(WLAN_INTERFACE_INFO));
+                    if (info.isState == 1) {
+                        uint dataSize;
+                        IntPtr pConnData;
+                        int opcodeType;
+                        if (WlanQueryInterface(handle, info.InterfaceGuid, 7, IntPtr.Zero, out dataSize, out pConnData, out opcodeType) == 0) {
+                            try {
+                                WLAN_CONNECTION_ATTRIBUTES conn = (WLAN_CONNECTION_ATTRIBUTES)Marshal.PtrToStructure(pConnData, typeof(WLAN_CONNECTION_ATTRIBUTES));
+                                string ssid = "";
+                                if (conn.wlanAssociationAttributes.dot11Ssid.uSSIDLength > 0 && conn.wlanAssociationAttributes.dot11Ssid.uSSIDLength <= 32) {
+                                    ssid = Encoding.UTF8.GetString(conn.wlanAssociationAttributes.dot11Ssid.ucSSID, 0, (int)conn.wlanAssociationAttributes.dot11Ssid.uSSIDLength);
+                                }
+                                byte[] mac = conn.wlanAssociationAttributes.dot11Bssid;
+                                string bssid = string.Format("{0:X2}:{1:X2}:{2:X2}:{3:X2}:{4:X2}:{5:X2}", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+                                uint sig = conn.wlanAssociationAttributes.wlanSignalQuality;
+                                int phy = conn.wlanAssociationAttributes.dot11PhyType;
+                                uint rxKbps = conn.wlanAssociationAttributes.ulRxRate;
+                                uint txKbps = conn.wlanAssociationAttributes.ulTxRate;
+
+                                uint freqKhz = 0;
+                                uint freqSize;
+                                IntPtr pFreqData;
+                                int freqOpType;
+                                if (WlanQueryInterface(handle, info.InterfaceGuid, 12, IntPtr.Zero, out freqSize, out pFreqData, out freqOpType) == 0) {
+                                    try {
+                                        freqKhz = (uint)Marshal.ReadInt32(pFreqData, 0);
+                                    } finally {
+                                        WlanFreeMemory(pFreqData);
+                                    }
+                                }
+
+                                return ssid + "|" + bssid + "|" + sig + "|" + phy + "|" + rxKbps + "|" + txKbps + "|" + freqKhz;
+                            } finally {
+                                WlanFreeMemory(pConnData);
+                            }
+                        }
+                    }
+                    pItem = new IntPtr(pItem.ToInt64() + itemSize);
+                }
+            } finally {
+                WlanFreeMemory(pIfList);
+            }
+        } finally {
+            WlanCloseHandle(handle, IntPtr.Zero);
+        }
+        return "";
+    }
+}
+"@;
+
+    try {
+        if (-not ([System.Management.Automation.PSTypeName]'SeattleWlanReader').Type) {
+            Add-Type -TypeDefinition $nativeCode -ErrorAction Stop;
+        };
+        $raw = [SeattleWlanReader]::GetActiveConnectionJson();
+        if (-not [string]::IsNullOrWhiteSpace($raw)) {
+            $parts = $raw -split '\|';
+            if ($parts.Count -ge 7) {
+                $phyMap = @{
+                    4 = '802.11a (5 GHz)';
+                    5 = '802.11b (2.4 GHz)';
+                    6 = '802.11g (2.4 GHz)';
+                    7 = '802.11n (Wi-Fi 4)';
+                    8 = '802.11ac (Wi-Fi 5)';
+                    9 = '802.11ad (WiGig)';
+                    10 = '802.11ax (Wi-Fi 6 / 6E)';
+                    11 = '802.11be (Wi-Fi 7)'
+                };
+                $phyCode = [int]$parts[3];
+                $phyName = if ($phyMap.ContainsKey($phyCode)) { $phyMap[$phyCode]; } else { "802.11 (PHY $phyCode)"; };
+                $freqKhz = [uint32]$parts[6];
+                $ch = Convert-FrequencyKhzToChannel -FreqKhz $freqKhz;
+                $banda = if ($ch) { Get-WifiFrequencyFromChannel -Channel $ch; }
+                         elseif ($freqKhz -ge 5900000) { '6 GHz'; }
+                         elseif ($freqKhz -ge 5000000) { '5 GHz'; }
+                         elseif ($freqKhz -ge 2400000) { '2.4 GHz'; }
+                         else { 'N/D'; };
+
+                return [PSCustomObject]@{
+                    Conectado        = $true;
+                    SSID             = $parts[0];
+                    BSSID            = $parts[1];
+                    IntensidadeSinal = [int]$parts[2];
+                    Canal            = $ch;
+                    FrequenciaBanda  = $banda;
+                    TipoRadio        = $phyName;
+                    TaxaRxMbps       = [math]::Round(([double]$parts[4] / 1000.0), 1);
+                    TaxaTxMbps       = [math]::Round(([double]$parts[5] / 1000.0), 1)
+                };
+            };
+        };
+    } catch {};
+    return $null;
 };
 
 # ============================================================
@@ -775,8 +952,14 @@ function Get-WifiDetailedDiagnostics {
     };
     $visibleNetworks = @();
 
-    # 1. Fallback/Complemento nativo via Windows NetAdapter e NetConnectionProfile
-    if (Get-Command -Name Get-NetAdapter -ErrorAction SilentlyContinue) {
+    # 1. Leitura nativa via API WLAN do Windows (wlanapi.dll - independe de idioma ou netsh)
+    $nativeWlan = Get-NativeWlanApiData;
+    if ($null -ne $nativeWlan) {
+        $currentWifi = $nativeWlan;
+    };
+
+    # 2. Fallback via NetAdapter / NetConnectionProfile se wlanapi nao retornou
+    if (-not $currentWifi.Conectado -and (Get-Command -Name Get-NetAdapter -ErrorAction SilentlyContinue)) {
         try {
             $wifiAdp = Get-NetAdapter -ErrorAction SilentlyContinue |
                 Where-Object { ($_.Status -eq 'Up') -and ($_.Name -match 'Wi-Fi|Wireless|WLAN' -or $_.InterfaceDescription -match 'Wi-Fi|Wireless|802\.11|WLAN' -or $_.PhysicalMediaType -match '802\.11') } |
@@ -797,7 +980,7 @@ function Get-WifiDetailedDiagnostics {
         } catch {};
     };
 
-    # 2. Leitura detalhada via netsh com encoding OEM correto (CP850/CP437)
+    # 3. Complemento via netsh (preenche apenas campos que ainda estejam N/D)
     $wlanInterfaces = Invoke-NetshOemLines -Arguments 'wlan show interfaces';
     if ($wlanInterfaces.Count -gt 0) {
         foreach ($line in $wlanInterfaces) {
@@ -807,42 +990,39 @@ function Get-WifiDetailedDiagnostics {
                     $currentWifi.Conectado = $true;
                 };
             };
-            if ($line -match '^\s*SSID\s*:\s*(.+)$') {
+            if (($currentWifi.SSID -eq 'N/D') -and ($line -match '^\s*SSID\s*:\s*(.+)$')) {
                 $valSsid = $Matches[1].Trim();
-                if (-not [string]::IsNullOrWhiteSpace($valSsid)) {
-                    $currentWifi.SSID = $valSsid;
-                    $currentWifi.Conectado = $true;
-                };
+                if (-not [string]::IsNullOrWhiteSpace($valSsid)) { $currentWifi.SSID = $valSsid; };
             };
-            if ($line -match '^\s*(?:AP\s+)?BSSID\s*:\s*(.+)$') {
-                $currentWifi.BSSID = $Matches[1].Trim();
+            if (($currentWifi.BSSID -eq 'N/D') -and ($line -match 'BSSID[^:]*:\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})')) {
+                $currentWifi.BSSID = $Matches[1].Trim().ToUpper();
             };
-            if ($line -match '^\s*(?:Sinal|Signal)\s*:\s*(\d+)%') {
+            if (($null -eq $currentWifi.IntensidadeSinal) -and ($line -match '(?:Sinal|Signal)[^:]*:\s*(\d+)%')) {
                 $currentWifi.IntensidadeSinal = [int]$Matches[1];
             };
-            if ($line -match '^\s*(?:Canal|Channel)\s*:\s*(\d+)') {
+            if (($null -eq $currentWifi.Canal) -and ($line -match '(?:Canal|Channel)[^:]*:\s*(\d+)')) {
                 $ch = [int]$Matches[1];
                 $currentWifi.Canal = $ch;
                 if ($currentWifi.FrequenciaBanda -eq 'N/D') {
                     $currentWifi.FrequenciaBanda = Get-WifiFrequencyFromChannel -Channel $ch;
                 };
             };
-            if ($line -match '^\s*(?:Banda|Band)\s*:\s*(.+)$') {
+            if (($currentWifi.FrequenciaBanda -eq 'N/D') -and ($line -match '(?:Banda|Band)[^:]*:\s*(.+)$')) {
                 $currentWifi.FrequenciaBanda = $Matches[1].Trim();
             };
-            if ($line -match '^\s*(?:Tipo de r.dio|Radio type)\s*:\s*(.+)$') {
+            if (($currentWifi.TipoRadio -eq 'N/D') -and ($line -match '(?:Tipo de r.dio|Radio type)[^:]*:\s*(.+)$')) {
                 $currentWifi.TipoRadio = $Matches[1].Trim();
             };
-            if ($line -match '^\s*(?:Taxa de recep..o|Receive rate)\s*\(Mbps\)\s*:\s*([\d\.,]+)') {
+            if (($null -eq $currentWifi.TaxaRxMbps) -and ($line -match '(?:Taxa de recep..o|Receive rate)[^:]*:\s*([\d\.,]+)')) {
                 $currentWifi.TaxaRxMbps = [double]($Matches[1] -replace ',', '.');
             };
-            if ($line -match '^\s*(?:Taxa de transmiss.o|Transmit rate)\s*\(Mbps\)\s*:\s*([\d\.,]+)') {
+            if (($null -eq $currentWifi.TaxaTxMbps) -and ($line -match '(?:Taxa de transmiss.o|Transmit rate)[^:]*:\s*([\d\.,]+)')) {
                 $currentWifi.TaxaTxMbps = [double]($Matches[1] -replace ',', '.');
             };
         };
     };
 
-    # 3. Escaneamento de redes visiveis ao redor
+    # 4. Escaneamento de redes visiveis ao redor
     $wlanNetworks = Invoke-NetshOemLines -Arguments 'wlan show networks mode=bssid';
     if ($wlanNetworks.Count -gt 0) {
         $curSsid = ''; $curAuth = ''; $curSignal = $null; $curChannel = $null; $curRadio = ''; $curBand = '';
@@ -858,11 +1038,11 @@ function Get-WifiDetailedDiagnostics {
                 };
                 $curSsid = $Matches[1].Trim(); $curAuth = ''; $curSignal = $null; $curChannel = $null; $curRadio = ''; $curBand = '';
             }
-            elseif ($line -match '^\s*(?:Autentica..o|Authentication)\s*:\s*(.+)$') { $curAuth = $Matches[1].Trim(); }
-            elseif ($line -match '^\s*(?:Sinal|Signal)\s*:\s*(\d+)%' -and $null -eq $curSignal) { $curSignal = [int]$Matches[1]; }
-            elseif ($line -match '^\s*(?:Canal|Channel)\s*:\s*(\d+)' -and $null -eq $curChannel) { $curChannel = [int]$Matches[1]; }
-            elseif ($line -match '^\s*(?:Banda|Band)\s*:\s*(.+)$' -and $curBand -eq '') { $curBand = $Matches[1].Trim(); }
-            elseif ($line -match '^\s*(?:Tipo de r.dio|Radio type)\s*:\s*(.+)$' -and $curRadio -eq '') { $curRadio = $Matches[1].Trim(); };
+            elseif ($line -match '(?:Autentica..o|Authentication)[^:]*:\s*(.+)$') { $curAuth = $Matches[1].Trim(); }
+            elseif ($line -match '(?:Sinal|Signal)[^:]*:\s*(\d+)%' -and $null -eq $curSignal) { $curSignal = [int]$Matches[1]; }
+            elseif ($line -match '(?:Canal|Channel)[^:]*:\s*(\d+)' -and $null -eq $curChannel) { $curChannel = [int]$Matches[1]; }
+            elseif ($line -match '(?:Banda|Band)[^:]*:\s*(.+)$' -and $curBand -eq '') { $curBand = $Matches[1].Trim(); }
+            elseif ($line -match '(?:Tipo de r.dio|Radio type)[^:]*:\s*(.+)$' -and $curRadio -eq '') { $curRadio = $Matches[1].Trim(); };
         };
         if ($curSsid -ne '' -or $null -ne $curSignal) {
             $bandFinal = if ($curBand) { $curBand; } elseif ($curChannel) { Get-WifiFrequencyFromChannel -Channel $curChannel; } else { 'N/D'; };
@@ -1962,7 +2142,7 @@ function New-InventoryHtml {
 try {
     Clear-Host;
     Write-Host '================================================' -ForegroundColor Cyan;
-    Write-Host '           SEATTLE INVENTORY V2.2.1' -ForegroundColor Cyan;
+    Write-Host '           SEATTLE INVENTORY V2.2.2' -ForegroundColor Cyan;
     Write-Host '                 LR TECNOLOGIA' -ForegroundColor Cyan;
     Write-Host '================================================' -ForegroundColor Cyan;
     Write-Host '';
@@ -1995,7 +2175,7 @@ try {
 
     $inventory = [PSCustomObject]@{
         Produto       = 'Seattle Inventory';
-        Versao        = '2.2.1';
+        Versao        = '2.2.2';
         Desenvolvedor = 'LR Tecnologia';
         DataColeta    = $finish.ToString('yyyy-MM-dd HH:mm:ss');
         InicioColeta  = $start.ToString('yyyy-MM-dd HH:mm:ss');
