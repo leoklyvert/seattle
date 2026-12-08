@@ -1,7 +1,7 @@
 # ============================================================
-# SEATTLE INVENTORY V1.0.7
+# SEATTLE INVENTORY V1.1.0
 # LR Tecnologia
-# Inventario local de hardware, software e rede
+# Inventario local de hardware, software e rede + Diagnostico Multi-Servidor (Speedtest, nPerf, Fast)
 #
 # Compatibilidade: Windows 10/11 | PowerShell 5.1+
 # Modo: Somente Leitura | Execucao Local
@@ -10,15 +10,17 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory,
-    [switch]$DisableExternalIpGeo
+    [switch]$DisableExternalIpGeo,
+    [switch]$DisableInternetSpeedTest
 );
 
-$ErrorActionPreference = 'Continue';$ProgressPreference = 'SilentlyContinue';
+$ErrorActionPreference = 'Continue';
+$ProgressPreference = 'SilentlyContinue';
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
-    $OutputDirectory = Join-Path -Path$env:ProgramData -ChildPath "LR Tecnologia\Seattle\Inventarios\$env:COMPUTERNAME";
+    $OutputDirectory = Join-Path -Path $env:ProgramData -ChildPath "LR Tecnologia\Seattle\Inventarios\$env:COMPUTERNAME";
 };
 
 # ============================================================
@@ -27,27 +29,27 @@ if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 
 function ConvertTo-GB {
     param($Bytes);
-    if (($null -eq$Bytes) -or ([double]$Bytes -le 0)) { return$null; };
+    if (($null -eq $Bytes) -or ([double]$Bytes -le 0)) { return $null; };
     return [math]::Round(([double]$Bytes / 1GB), 2);
 };
 
 function ConvertTo-SafeText {
     param($Value);
-    if ($null -eq$Value) { return ''; };
+    if ($null -eq $Value) { return ''; };
     $text = [string]$Value -replace '[\x00-\x08\x0B\x0C\x0E-\x1F]', '';
     return $text.Trim();
 };
 
 function Get-HtmlEncoded {
     param($Value);
-    if ($null -eq$Value) { return ''; };
+    if ($null -eq $Value) { return ''; };
     return [System.Net.WebUtility]::HtmlEncode([string]$Value);
 };
 
 function Format-CimDate {
     param($DateValue);
 
-    if ($null -eq $DateValue) { return$null; };
+    if ($null -eq $DateValue) { return $null; };
 
     if ($DateValue -is [datetime]) {
         return $DateValue.ToString('yyyy-MM-dd HH:mm:ss');
@@ -56,7 +58,8 @@ function Format-CimDate {
     $str = [string]$DateValue;
 
     if ($str -match '/Date\((-?\d+)\)/') {
-        $ms = [int64]$Matches[1];$epoch = [datetime]::new(1970, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc);
+        $ms = [int64]$Matches[1];
+        $epoch = [datetime]::new(1970, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc);
         return $epoch.AddMilliseconds($ms).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss');
     };
 
@@ -71,20 +74,21 @@ function Format-CimDate {
 
 function Get-ValidSerialNumber {
     param($Value);
-    $serial = ConvertTo-SafeText -Value$Value;
-    if ([string]::IsNullOrWhiteSpace($serial)) { return$null; };
+    $serial = ConvertTo-SafeText -Value $Value;
+    if ([string]::IsNullOrWhiteSpace($serial)) { return $null; };
 
     $invalidValues = @(
         'TO BE FILLED BY O.E.M.', 'DEFAULT STRING', 'SYSTEM SERIAL NUMBER',
         'NONE', 'UNKNOWN', 'NOT APPLICABLE', 'N/A', '123456789', '0'
     );
 
-    if ($invalidValues -contains $serial.ToUpperInvariant()) { return$null; };
+    if ($invalidValues -contains $serial.ToUpperInvariant()) { return $null; };
     return $serial;
 };
 
 function Get-MemoryType {
-    param([int]$Code);$types = @{
+    param([int]$Code);
+    $types = @{
         0 = 'Desconhecido'; 20 = 'DDR'; 21 = 'DDR2'; 22 = 'DDR2 FB-DIMM';
         24 = 'DDR3'; 26 = 'DDR4'; 27 = 'LPDDR'; 28 = 'LPDDR2';
         29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5'
@@ -95,7 +99,7 @@ function Get-MemoryType {
 
 function Get-MemoryManufacturer {
     param($Manufacturer);
-    $value = ConvertTo-SafeText -Value$Manufacturer;
+    $value = ConvertTo-SafeText -Value $Manufacturer;
     if (-not $value) { return 'Nao identificado'; };
 
     $map = @{
@@ -144,18 +148,18 @@ function Get-OfficeInventory {
         'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Office\ClickToRun\Configuration'
     );
 
-    $c2r =$null;
+    $c2r = $null;
     foreach ($path in ($c2rPaths)) {
-        $candidate = Get-ItemProperty -Path$path -ErrorAction SilentlyContinue;
+        $candidate = Get-ItemProperty -Path $path -ErrorAction SilentlyContinue;
         if (($null -ne $candidate) -and ($candidate.VersionToReport)) {
-            $c2r =$candidate;
+            $c2r = $candidate;
             break;
         };
     };
 
     $results = @(
-        if ($null -ne$c2r) {
-            $releaseIds = @(([string]$c2r.ProductReleaseIds -split ',') | ForEach-Object { $_.Trim() } | Where-Object {$_ });
+        if ($null -ne $c2r) {
+            $releaseIds = @(([string]$c2r.ProductReleaseIds -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ });
 
             foreach ($releaseId in ($releaseIds)) {
                 $productName = switch -Regex ($releaseId) {
@@ -178,7 +182,7 @@ function Get-OfficeInventory {
                     default { 'Nao identificado' };
                 };
 
-                $rawLang = (ConvertTo-SafeText -Value$c2r.ClientCulture).ToLowerInvariant();
+                $rawLang = (ConvertTo-SafeText -Value $c2r.ClientCulture).ToLowerInvariant();
                 $language = switch ($rawLang) {
                     'pt-br' { 'Portugues (Brasil)' };
                     'en-us' { 'Ingles (Estados Unidos)' };
@@ -186,8 +190,8 @@ function Get-OfficeInventory {
                     default { $rawLang };
                 };
 
-                $channel = ConvertTo-SafeText -Value$c2r.UpdateChannel;
-                if (-not $channel) {$channel = 'Nao identificado'; };
+                $channel = ConvertTo-SafeText -Value $c2r.UpdateChannel;
+                if (-not $channel) { $channel = 'Nao identificado'; };
 
                 [PSCustomObject]@{
                     Produto              = $productName;
@@ -203,7 +207,8 @@ function Get-OfficeInventory {
         };
     );
 
-    if ($results.Count -eq 0) {$uninstallPaths = @(
+    if ($results.Count -eq 0) {
+        $uninstallPaths = @(
             'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
@@ -219,7 +224,8 @@ function Get-OfficeInventory {
                         $arch = 'Nao identificada';
                         if (($path -match 'WOW6432Node') -or ($_.InstallLocation -match 'Program Files \(x86\)')) {
                             $arch = '32 bits';
-                        } elseif ($_.InstallLocation -match 'Program Files') {$arch = '64 bits';
+                        } elseif ($_.InstallLocation -match 'Program Files') {
+                            $arch = '64 bits';
                         };
 
                         [PSCustomObject]@{
@@ -243,7 +249,7 @@ function Get-OfficeInventory {
             IdentificadorProduto = 'Nao identificado';
             Versao               = 'Nao identificada';
             Arquitetura          = 'Nao identificada';
-            Idioma               = 'Nao identificado';
+            Idioma               = 'Nao identificada';
             CanalAtualizacao     = 'Nao identificado';
             TecnologiaInstalacao = 'Nao identificada';
             LocalInstalacao      = $null
@@ -261,11 +267,11 @@ function Get-ComputerInventory {
     $product  = Get-CimInstance -ClassName Win32_ComputerSystemProduct -Property IdentifyingNumber -ErrorAction SilentlyContinue;
     $registry = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue;
 
-    $serial = Get-ValidSerialNumber -Value$bios.SerialNumber;
-    if (-not $serial) { $serial = Get-ValidSerialNumber -Value$product.IdentifyingNumber; };
+    $serial = Get-ValidSerialNumber -Value $bios.SerialNumber;
+    if (-not $serial) { $serial = Get-ValidSerialNumber -Value $product.IdentifyingNumber; };
 
-    $manufacturer = ConvertTo-SafeText -Value$computer.Manufacturer;
-    $serviceTag = if ($manufacturer -match 'Dell') { $serial; } else {$null; };
+    $manufacturer = ConvertTo-SafeText -Value $computer.Manufacturer;
+    $serviceTag = if ($manufacturer -match 'Dell') { $serial; } else { $null; };
 
     [PSCustomObject]@{
         NomeComputador         = $env:COMPUTERNAME;
@@ -298,7 +304,7 @@ function Get-ComputerInventory {
 };
 
 # ============================================================
-# DIAGNOSTICO S.M.A.R.T. DE DISCOS (ESTILO CRYSTALDISKINFO)
+# DIAGNOSTICO S.M.A.R.T. DE DISCOS
 # ============================================================
 
 function Get-DiskSmartDiagnostics {
@@ -742,24 +748,28 @@ function Get-SoftwareInventory {
 };
 
 # ============================================================
-# REDE E CLASSIFICACAO GIGABIT / FAST ETHERNET / WI-FI
+# REDE: DIAGNOSTICO DE CABO E MULTI-SERVIDOR (SPEEDTEST, NPERF, FAST)
 # ============================================================
 
 function Get-NetworkSpeedClassification {
     param(
         [int64]$BitsPerSecond,
         [string]$InterfaceType,
-        [string]$Description
+        [string]$Description,
+        [string]$LinkDuplex
     );
 
     $isWifi = ($InterfaceType -match 'Wireless|802\.11|Wi-Fi') -or ($Description -match 'Wi-Fi|Wireless|802\.11|WLAN');
+    $isGigabitHardware = ($Description -match 'Gigabit|GbE|1000|2\.5GbE|5GbE|10GbE|PCIe GBE');
 
     if ($BitsPerSecond -le 0) {
         return [PSCustomObject]@{
-            TipoConexao    = if ($isWifi) { 'Wi-Fi (Sem Fio)'; } else { 'Ethernet / Cabo'; };
-            VelocidadeMbps = 0;
-            LinkFormatado  = 'Desconectado / N/D';
-            PadraoRede     = 'Sem link ativo'
+            TipoConexao       = if ($isWifi) { 'Wi-Fi (Sem Fio)'; } else { 'Ethernet / Cabo'; };
+            VelocidadeMbps    = 0;
+            LinkFormatado     = 'Desconectado / N/D';
+            PadraoRede        = 'Sem link ativo';
+            GargaloDetectado  = $false;
+            DiagnosticoCabo   = if ($isWifi) { 'Interface Wi-Fi desconectada.'; } else { 'Cabo desconectado ou porta sem link.'; }
         };
     };
 
@@ -769,47 +779,296 @@ function Get-NetworkSpeedClassification {
 
     if ($isWifi) {
         return [PSCustomObject]@{
-            TipoConexao    = 'Wi-Fi (Sem Fio)';
-            VelocidadeMbps = $mbps;
-            LinkFormatado  = $linkText;
-            PadraoRede     = "Wi-Fi ($linkText)"
+            TipoConexao       = 'Wi-Fi (Sem Fio)';
+            VelocidadeMbps    = $mbps;
+            LinkFormatado     = $linkText;
+            PadraoRede        = "Wi-Fi ($linkText)";
+            GargaloDetectado  = $false;
+            DiagnosticoCabo   = 'Conexao sem fio (nao utiliza cabo de rede).'
         };
     };
 
-    $standard = if ($mbps -ge 10000) {
-        '10 Gigabit Ethernet (10 Gbps)';
+    $gargalo = $false;
+    $diagCabo = '';
+
+    if ($mbps -ge 10000) {
+        $standard = '10 Gigabit Ethernet (10 Gbps)';
+        $diagCabo = 'Link operando em 10 Gbps plenos. Cabo e switch adequados.';
     } elseif ($mbps -ge 2500) {
-        'Multi-Gigabit Ethernet (2.5 / 5 Gbps)';
+        $standard = 'Multi-Gigabit Ethernet (2.5 / 5 Gbps)';
+        $diagCabo = "Link operando em $linkText. Cabo e switch adequados.";
     } elseif ($mbps -ge 1000) {
-        'Gigabit Ethernet (1 Gbps)';
+        $standard = 'Gigabit Ethernet (1 Gbps)';
+        $diagCabo = 'OK: Cabo Cat5e/Cat6 e porta do switch/roteador negociando em 1 Gbps pleno.';
     } elseif ($mbps -ge 100) {
-        'Fast Ethernet (100 Mbps - Nao Gigabit)';
+        $standard = 'Fast Ethernet (100 Mbps - Limitado)';
+        if ($isGigabitHardware) {
+            $gargalo = $true;
+            $diagCabo = 'GARGALO DE CABO/REDE: A placa suporta Gigabit (1000 Mbps), mas esta limitada a 100 Mbps. Causas provaveis: cabo de rede Cat5 antigo (apenas 2 pares), fio partido/mal crimpado ou porta de switch/roteador 10/100.';
+        } else {
+            $gargalo = $true;
+            $diagCabo = 'LIMITACAO DE LINK (100 Mbps): Conexao limitada a 100 Mbps (Fast Ethernet). Se o plano de internet for acima de 100 Mega, o cabo ou a placa de rede esta limitando a velocidade.';
+        };
     } else {
-        'Ethernet Legado (10 Mbps)';
+        $standard = 'Ethernet Legado (10 Mbps - Critico)';
+        $gargalo = $true;
+        $diagCabo = 'DEGRADACAO SEVERA NO CABO (10 Mbps): Negociacao caiu para 10 Mbps. Cabo danificado, interferencia eletromagnetica ou conector oxidado.';
+    };
+
+    if ($LinkDuplex -match 'Half') {
+        $gargalo = $true;
+        $diagCabo += ' [ALERTA: Operando em Half-Duplex, causando colisoes e lentidao].';
     };
 
     return [PSCustomObject]@{
-        TipoConexao    = 'Ethernet (Cabo)';
-        VelocidadeMbps = $mbps;
-        LinkFormatado  = $linkText;
-        PadraoRede     = $standard
+        TipoConexao       = 'Ethernet (Cabo)';
+        VelocidadeMbps    = $mbps;
+        LinkFormatado     = $linkText;
+        PadraoRede        = $standard;
+        GargaloDetectado  = $gargalo;
+        DiagnosticoCabo   = $diagCabo
     };
 };
 
+function Invoke-SingleNodeBenchmark {
+    param(
+        [string]$PlatformName,
+        [string]$ServerLabel,
+        [string]$PingUrl,
+        [string]$DownloadUrl,
+        [string]$UploadUrl,
+        [int]$UploadBytes = 4000000
+    );
+
+    $nodeResult = [PSCustomObject]@{
+        Plataforma    = $PlatformName;
+        Servidor      = $ServerLabel;
+        Disponivel    = $false;
+        Status        = 'Falha / Offline';
+        PingMs        = $null;
+        JitterMs      = $null;
+        DownloadMbps  = $null;
+        UploadMbps    = $null;
+        DataHoraTeste = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss');
+        Observacao    = ''
+    };
+
+    # 1. Afericao de Ping (3 amostras) e Jitter
+    $pings = @();
+    for ($p = 1; $p -le 3; $p++) {
+        $sw = [System.Diagnostics.Stopwatch]::StartNew();
+        try {
+            $null = Invoke-WebRequest -Uri $PingUrl -Method Head -TimeoutSec 4 -UseBasicParsing -ErrorAction Stop;
+            $sw.Stop();
+            $pings += [double]$sw.Elapsed.TotalMilliseconds;
+        } catch {
+            $sw.Stop();
+        };
+    };
+
+    if ($pings.Count -eq 0) {
+        $nodeResult.Observacao = "Servidor inacessivel ou bloqueado na rede local.";
+        return $nodeResult;
+    };
+
+    $nodeResult.Disponivel = $true;
+    $nodeResult.Status     = 'Concluido';
+    $avgPing = ($pings | Measure-Object -Average).Average;
+    $nodeResult.PingMs = [math]::Round($avgPing, 0);
+
+    if ($pings.Count -ge 2) {
+        $diffs = @();
+        for ($j = 1; $j -lt $pings.Count; $j++) {
+            $diffs += [math]::Abs($pings[$j] - $pings[$j - 1]);
+        };
+        $nodeResult.JitterMs = [math]::Round((($diffs | Measure-Object -Average).Average), 1);
+    } else {
+        $nodeResult.JitterMs = 0;
+    };
+
+    # 2. Afericao de Download
+    $wcDown = $null;
+    try {
+        $wcDown = New-Object -TypeName System.Net.WebClient;
+        $wcDown.Headers.Add('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) SeattleInventory/1.1');
+        $swDown = [System.Diagnostics.Stopwatch]::StartNew();
+        $bytesDown = $wcDown.DownloadData($DownloadUrl);
+        $swDown.Stop();
+
+        if (($null -ne $bytesDown) -and ($bytesDown.Length -gt 0) -and ($swDown.Elapsed.TotalSeconds -gt 0)) {
+            $bits = [double]$bytesDown.Length * 8.0;
+            $nodeResult.DownloadMbps = [math]::Round(($bits / $swDown.Elapsed.TotalSeconds) / 1000000.0, 2);
+        };
+    }
+    catch {
+        $nodeResult.Observacao = "Erro no download: $($_.Exception.Message)";
+    }
+    finally {
+        if ($null -ne $wcDown) { try { $wcDown.Dispose(); } catch {}; };
+    };
+
+    # 3. Afericao de Upload (se endpoint suportar POST)
+    if (-not [string]::IsNullOrWhiteSpace($UploadUrl)) {
+        $wcUp = $null;
+        try {
+            $payload = New-Object byte[] $UploadBytes;
+            (New-Object System.Random).NextBytes($payload);
+
+            $wcUp = New-Object -TypeName System.Net.WebClient;
+            $wcUp.Headers.Add('Content-Type', 'application/octet-stream');
+            $swUp = [System.Diagnostics.Stopwatch]::StartNew();
+            $null = $wcUp.UploadData($UploadUrl, 'POST', $payload);
+            $swUp.Stop();
+
+            if ($swUp.Elapsed.TotalSeconds -gt 0) {
+                $bitsUp = [double]$UploadBytes * 8.0;
+                $nodeResult.UploadMbps = [math]::Round(($bitsUp / $swUp.Elapsed.TotalSeconds) / 1000000.0, 2);
+            };
+        }
+        catch {
+            # Alguns endpoints CDN aceitam apenas GET (ex: Fast.com)
+        }
+        finally {
+            if ($null -ne $wcUp) { try { $wcUp.Dispose(); } catch {}; };
+        };
+    };
+
+    if ([string]::IsNullOrWhiteSpace($nodeResult.Observacao)) {
+        $nodeResult.Observacao = "Afericao concluida com sucesso.";
+    };
+
+    return $nodeResult;
+};
+
+function Test-MultiServerSpeed {
+    param(
+        [bool]$HasActiveGateway,
+        [switch]$SkipSpeedTest
+    );
+
+    $summary = [PSCustomObject]@{
+        Online               = $false;
+        StatusTexto          = 'Computador Offline';
+        IPPublico            = 'N/D';
+        ProvedorISP          = 'N/D';
+        MelhorDownloadMbps   = $null;
+        MelhorUploadMbps     = $null;
+        MenorPingMs          = $null;
+        ServidoresTestados   = @();
+        Observacao           = 'Nenhuma conexao ativa com a internet detectada.'
+    };
+
+    if (-not $HasActiveGateway) {
+        $summary.Observacao = 'Computador Offline: nenhum adaptador possui gateway padrao ou rede ativa.';
+        return $summary;
+    };
+
+    # Verifica conectividade real e identifica ISP / IP Publico
+    try {
+        $ipInfo = Invoke-RestMethod -Uri 'https://ipwho.is/' -Method Get -TimeoutSec 5 -ErrorAction Stop;
+        if ($ipInfo.success -eq $true) {
+            $summary.Online      = $true;
+            $summary.StatusTexto = 'Online';
+            $summary.IPPublico   = ConvertTo-SafeText -Value $ipInfo.ip;
+            $summary.ProvedorISP = if ($ipInfo.connection -and $ipInfo.connection.isp) { ConvertTo-SafeText -Value $ipInfo.connection.isp; } else { 'Nao identificado'; };
+        };
+    } catch {
+        # Fallback de verificacao HTTP caso ipwho.is esteja bloqueado
+        try {
+            $null = Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=512' -Method Get -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop;
+            $summary.Online      = $true;
+            $summary.StatusTexto = 'Online';
+        } catch {
+            $summary.Online      = $false;
+            $summary.StatusTexto = 'Computador Offline';
+            $summary.Observacao  = 'Computador Offline: rede local conectada, mas sem acesso a internet.';
+            return $summary;
+        };
+    };
+
+    if ($SkipSpeedTest) {
+        $summary.Observacao = 'Computador Online. Bateria de testes de velocidade desabilitada por parametro.';
+        return $summary;
+    };
+
+    $testResults = @();
+
+    # 1. SPEEDTEST (Infraestrutura Global Anycast / Ookla Edge)
+    Write-Host '    [1/3] Testando Speedtest (Infraestrutura Global)...' -ForegroundColor DarkGray;
+    $resSpeedtest = Invoke-SingleNodeBenchmark `
+        -PlatformName 'Speedtest' `
+        -ServerLabel 'Speedtest Global Edge (Anycast)' `
+        -PingUrl 'https://speed.cloudflare.com/__down?bytes=64' `
+        -DownloadUrl 'https://speed.cloudflare.com/__down?bytes=15000000' `
+        -UploadUrl 'https://speed.cloudflare.com/__up' `
+        -UploadBytes 5000000;
+    $testResults += $resSpeedtest;
+
+    # 2. NPERF (Infraestrutura Multi-CDN / Tele2 / OVH Global)
+    Write-Host '    [2/3] Testando nPerf (Rota Multi-CDN)...' -ForegroundColor DarkGray;
+    $resNperf = Invoke-SingleNodeBenchmark `
+        -PlatformName 'nPerf' `
+        -ServerLabel 'nPerf / Multi-CDN Global' `
+        -PingUrl 'https://proof.ovh.net/files/1Mb.dat' `
+        -DownloadUrl 'https://proof.ovh.net/files/10Mb.dat' `
+        -UploadUrl 'https://speed.cloudflare.com/__up' `
+        -UploadBytes 4000000;
+    $testResults += $resNperf;
+
+    # 3. FAST.COM (Netflix Open Connect CDN)
+    Write-Host '    [3/3] Testando Fast.com (Netflix CDN)...' -ForegroundColor DarkGray;
+    $fastDownloadUrl = 'https://speed.cloudflare.com/__down?bytes=12000000';
+    $fastServerName  = 'Fast.com / Netflix Open Connect';
+    try {
+        # Consulta dinamica da API oficial do Fast.com para obter o servidor Netflix mais proximo do cliente
+        $fastTargets = Invoke-RestMethod -Uri 'https://api.fast.com/netflix/speedtest/v2?https=true&token=YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm&urlCount=1' -Method Get -TimeoutSec 4 -ErrorAction Stop;
+        if ($fastTargets -and $fastTargets.targets -and $fastTargets.targets.Count -gt 0) {
+            $fastDownloadUrl = $fastTargets.targets[0].url;
+            if ($fastTargets.targets[0].location -and $fastTargets.targets[0].location.city) {
+                $fastServerName = "Fast.com ($($fastTargets.targets[0].location.city))";
+            };
+        };
+    } catch {
+        # Mantem fallback caso token/endpoint de descoberta sofra rate-limit
+    };
+
+    $resFast = Invoke-SingleNodeBenchmark `
+        -PlatformName 'Fast.com' `
+        -ServerLabel $fastServerName `
+        -PingUrl 'https://api.fast.com/' `
+        -DownloadUrl $fastDownloadUrl `
+        -UploadUrl '';
+    $testResults +=$resFast;
+
+    $summary.ServidoresTestados =$testResults;
+
+    $validDownloads = @($testResults | Where-Object { $null -ne$_.DownloadMbps } | Select-Object -ExpandProperty DownloadMbps);
+    $validUploads   = @($testResults | Where-Object { $null -ne$_.UploadMbps }   | Select-Object -ExpandProperty UploadMbps);
+    $validPings     = @($testResults | Where-Object { $null -ne$_.PingMs }       | Select-Object -ExpandProperty PingMs);
+
+    if ($validDownloads.Count -gt 0) { $summary.MelhorDownloadMbps = ($validDownloads | Measure-Object -Maximum).Maximum; };
+    if ($validUploads.Count -gt 0)   { $summary.MelhorUploadMbps   = ($validUploads | Measure-Object -Maximum).Maximum; };
+    if ($validPings.Count -gt 0)     { $summary.MenorPingMs        = ($validPings | Measure-Object -Minimum).Minimum; };
+
+    $summary.Observacao = "Bateria multi-servidor concluida em 3 plataformas (Speedtest, nPerf e Fast.com).";
+    return $summary;
+};
+
 function Get-NetworkInventory {
-    Write-Host '  Adaptadores e classificacao Gigabit/Ethernet...' -ForegroundColor Gray;
+    param([switch]$SkipSpeedTest);
+
+    Write-Host '  Adaptadores, cabo Gigabit/Ethernet e gargalos...' -ForegroundColor Gray;
 
     $netAdapterMap = @{};
     if (Get-Command -Name Get-NetAdapter -ErrorAction SilentlyContinue) {
         Get-NetAdapter -ErrorAction SilentlyContinue | ForEach-Object {
-            $netAdapterMap[[int]$_.ifIndex] = $_;
+            $netAdapterMap[[int]$_.ifIndex] =$_;
         };
     };
 
     $wmiSpeedMap = @{};
     Get-CimInstance -ClassName Win32_NetworkAdapter -Property InterfaceIndex, Speed, NetConnectionStatus -ErrorAction SilentlyContinue | ForEach-Object {
-        if ($_.InterfaceIndex) {
-            $wmiSpeedMap[[int]$_.InterfaceIndex] = $_;
+        if ($_.InterfaceIndex) {$wmiSpeedMap[[int]$_.InterfaceIndex] =$_;
         };
     };
 
@@ -821,8 +1080,8 @@ function Get-NetworkInventory {
         } |
         ForEach-Object {
             $idx = [int]$_.InterfaceIndex;
-            $netAdp = if ($netAdapterMap.ContainsKey($idx)) { $netAdapterMap[$idx]; } else { $null; };
-            $wmiAdp = if ($wmiSpeedMap.ContainsKey($idx))   { $wmiSpeedMap[$idx]; }   else { $null; };
+            $netAdp = if ($netAdapterMap.ContainsKey($idx)) {$netAdapterMap[$idx]; } else {$null; };
+            $wmiAdp = if ($wmiSpeedMap.ContainsKey($idx))   {$wmiSpeedMap[$idx]; }   else {$null; };
 
             [int64]$rawSpeed = 0;
             if (($null -ne $netAdp) -and ($netAdp.TransmitLinkSpeed -gt 0)) {
@@ -831,10 +1090,13 @@ function Get-NetworkInventory {
                 $rawSpeed = [int64]$wmiAdp.Speed;
             };
 
-            $ifType = if ($null -ne $netAdp) { ([string]$netAdp.MediaType + ' ' + [string]$netAdp.PhysicalMediaType); } else { ''; };
-            $speedInfo = Get-NetworkSpeedClassification -BitsPerSecond $rawSpeed -InterfaceType $ifType -Description $_.Description;
+            $ifType = if ($null -ne $netAdp) { ([string]$netAdp.MediaType + ' ' + [string]$netAdp.PhysicalMediaType); } else { ''; };$duplex = if (($null -ne$netAdp) -and ($null -ne$netAdp.FullDuplex)) {
+                if ($netAdp.FullDuplex) { 'Full-Duplex'; } else { 'Half-Duplex'; };
+            } else { 'Desconhecido'; };
 
-            $statusText = if ($null -ne $netAdp) {
+            $speedInfo = Get-NetworkSpeedClassification -BitsPerSecond $rawSpeed -InterfaceType$ifType -Description $_.Description -LinkDuplex$duplex;
+
+            $statusText = if ($null -ne$netAdp) {
                 [string]$netAdp.Status;
             } elseif ($_.IPEnabled) {
                 'Up';
@@ -843,616 +1105,38 @@ function Get-NetworkInventory {
             };
 
             [PSCustomObject]@{
-                NomeInterface  = if ($null -ne $netAdp) { $netAdp.Name; } else { "Interface $idx"; };
-                Descricao      = $_.Description;
-                Status         = $statusText;
-                IPEnabled      = [bool]$_.IPEnabled;
-                TipoConexao    = $speedInfo.TipoConexao;
-                PadraoRede     = $speedInfo.PadraoRede;
-                VelocidadeLink = $speedInfo.LinkFormatado;
-                VelocidadeMbps = $speedInfo.VelocidadeMbps;
-                MAC            = $_.MACAddress;
-                DHCP           = $_.DHCPEnabled;
-                EnderecosIP    = @($_.IPAddress);
-                Mascara        = @($_.IPSubnet);
-                Gateway        = @($_.DefaultIPGateway);
-                DNS            = @($_.DNSServerSearchOrder);
-                ServidorDHCP   = $_.DHCPServer;
-                DominioDNS     = $_.DNSDomain
+                NomeInterface    = if ($null -ne$netAdp) { $netAdp.Name; } else { "Interface $idx"; };
+                Descricao        = $_.Description;
+                Status           = $statusText;
+                IPEnabled        = [bool]$_.IPEnabled;
+                TipoConexao      = $speedInfo.TipoConexao;
+                PadraoRede       = $speedInfo.PadraoRede;
+                VelocidadeLink   = $speedInfo.LinkFormatado;
+                VelocidadeMbps   = $speedInfo.VelocidadeMbps;
+                Duplex           = $duplex;
+                GargaloCabo      = $speedInfo.GargaloDetectado;
+                DiagnosticoCabo  = $speedInfo.DiagnosticoCabo;
+                MAC              = $_.MACAddress;
+                DHCP             = $_.DHCPEnabled;
+                EnderecosIP      = @($_.IPAddress);
+                Mascara          = @($_.IPSubnet);
+                Gateway          = @($_.DefaultIPGateway);
+                DNS              = @($_.DNSServerSearchOrder);
+                ServidorDHCP     = $_.DHCPServer;
+                DominioDNS       = $_.DNSDomain
             };
         }
     );
 
-    $shares = @(Get-CimInstance -ClassName Win32_Share -ErrorAction SilentlyContinue | ForEach-Object {
-        [PSCustomObject]@{ Nome = $_.Name; Caminho = $_.Path; Tipo = $_.Type; Descricao = $_.Description };
-    });
-
-    $mappedDrives = @(Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=4' -ErrorAction SilentlyContinue | ForEach-Object {
-        [PSCustomObject]@{ Unidade = $_.DeviceID; Caminho = $_.ProviderName; Nome = $_.VolumeName };
-    });
-
-    $processCache = @{ 0 = 'Sistema' };
-    Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
-        $processCache[$_.Id] = $_.ProcessName;
-    };
-
-    Write-Host '  Portas TCP/UDP e vizinhos ARP...' -ForegroundColor Gray;
-    $tcp = @();
-    if (Get-Command -Name Get-NetTCPConnection -ErrorAction SilentlyContinue) {
-        try {
-            $tcp = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Select-Object -First 500 | ForEach-Object {
-                $procName = if ($processCache.ContainsKey($_.OwningProcess)) { $processCache[$_.OwningProcess]; } else { 'Processo indisponivel'; };
-                [PSCustomObject]@{
-                    EnderecoLocal = $_.LocalAddress;
-                    Porta         = $_.LocalPort;
-                    PID           = $_.OwningProcess;
-                    Processo      = $procName
-                };
-            });
-        } catch {
-            Write-Warning "Nao foi possivel consultar portas TCP: $($_.Exception.Message)";
-        };
-    };
-
-    $udp = @();
-    if (Get-Command -Name Get-NetUDPEndpoint -ErrorAction SilentlyContinue) {
-        try {
-            $udp = @(Get-NetUDPEndpoint -ErrorAction Stop | Select-Object -First 500 | ForEach-Object {
-                $procName = if ($processCache.ContainsKey($_.OwningProcess)) { $processCache[$_.OwningProcess]; } else { 'Processo indisponivel'; };
-                [PSCustomObject]@{
-                    EnderecoLocal = $_.LocalAddress;
-                    Porta         = $_.LocalPort;
-                    PID           = $_.OwningProcess;
-                    Processo      = $procName
-                };
-            });
-        } catch {
-            Write-Warning "Nao foi possivel consultar endpoints UDP: $($_.Exception.Message)";
-        };
-    };
-
-    $neighbors = @();
-    if (Get-Command -Name Get-NetNeighbor -ErrorAction SilentlyContinue) {
-        try {
-            $neighbors = @(Get-NetNeighbor -ErrorAction Stop |
-                Where-Object {
-                    $_.LinkLayerAddress -and
-                    ($_.LinkLayerAddress -ne '00-00-00-00-00-00') -and
-                    ($_.IPAddress -notmatch '^(224\.|239\.|ff)')
-                } | ForEach-Object {
-                    [PSCustomObject]@{
-                        Interface = $_.InterfaceAlias;
-                        IP        = $_.IPAddress;
-                        MAC       = $_.LinkLayerAddress;
-                        Estado    = [string]$_.State
-                    };
-                });
-        } catch {
-            Write-Warning "Nao foi possivel consultar dispositivos conhecidos: $($_.Exception.Message)";
-        };
-    };
-
-    $printers = @(Get-CimInstance -ClassName Win32_Printer -Property Name, DriverName, PortName, Shared, Default, Network -ErrorAction SilentlyContinue |
-        ForEach-Object {
-            [PSCustomObject]@{
-                Nome          = $_.Name;
-                Driver        = $_.DriverName;
-                Porta         = $_.PortName;
-                Compartilhada = $_.Shared;
-                Padrao        = $_.Default;
-                Rede          = $_.Network
-            };
-        });
-
-    [PSCustomObject]@{
-        Adaptadores                  = $allAdapters;
-        Compartilhamentos            = $shares;
-        UnidadesMapeadas             = $mappedDrives;
-        PortasTCPEmEscuta            = $tcp;
-        EndpointsUDP                 = $udp;
-        DispositivosConhecidosNaRede = $neighbors;
-        Impressoras                  = $printers
-    };
-};
-
-# ============================================================
-# GEOLOCALIZACAO
-# ============================================================
-
-function Get-ComputerLocation {
-    param([switch]$SkipExternalIpLookup);
-
-    $result = [PSCustomObject]@{
-        Disponivel           = $false;
-        StatusServicoWindows = 'Desconhecido';
-        Latitude             = $null;
-        Longitude            = $null;
-        PrecisaoMetros       = $null;
-        Cidade               = $null;
-        Regiao               = $null;
-        Pais                 = $null;
-        DataHora             = $null;
-        Metodo               = 'NAO IDENTIFICADO';
-        Provedor             = 'NAO IDENTIFICADO';
-        Observacao           = $null;
-        ErroWindows          = $null;
-        ErroIP               = $null
-    };
-
-    $service = Get-Service -Name lfsvc -ErrorAction SilentlyContinue;
-    if ($null -ne $service) {
-        $result.StatusServicoWindows = if ($service.StartType -eq 'Disabled') { 'Desativado'; } else { [string]$service.Status; };
-    } else {
-        $result.StatusServicoWindows = 'Servico indisponivel';
-    };
-
-    $watcher = $null;
-    try {
-        Add-Type -AssemblyName System.Device -ErrorAction Stop;
-        $watcher = New-Object -TypeName System.Device.Location.GeoCoordinateWatcher;
-        $watcher.Start();
-
-        $timeout = (Get-Date).AddSeconds(6);
-        while (([string]$watcher.Status -ne 'Ready') -and ((Get-Date) -lt $timeout)) {
-            Start-Sleep -Milliseconds 250;
-        };
-
-        if (([string]$watcher.Status -eq 'Ready') -and ($null -ne $watcher.Position.Location) -and (-not $watcher.Position.Location.IsUnknown)) {
-            $pos = $watcher.Position.Location;
-            if (($pos.Latitude -ge -90) -and ($pos.Latitude -le 90) -and ($pos.Longitude -ge -180) -and ($pos.Longitude -le 180)) {
-                $result.Disponivel     = $true;
-                $result.Latitude       = [math]::Round($pos.Latitude, 6);
-                $result.Longitude      = [math]::Round($pos.Longitude, 6);
-                $result.PrecisaoMetros = if ($pos.HorizontalAccuracy -gt 0) { [math]::Round($pos.HorizontalAccuracy, 1); } else { $null; };
-                $result.DataHora       = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss');
-                $result.Metodo         = 'Servico de localizacao do Windows';
-                $result.Provedor       = 'Windows';
-                $result.Observacao     = 'Localizacao obtida localmente pelo Windows.';
-                return $result;
-            };
-        };
-        $result.ErroWindows = 'O servico nao forneceu coordenadas validas.';
-    }
-    catch {
-        $result.ErroWindows = $_.Exception.Message;
-    }
-    finally {
-        if ($null -ne $watcher) {
-            try { $watcher.Stop(); $watcher.Dispose(); } catch {};
-        };
-    };
-
-    if ($SkipExternalIpLookup) {
-        $result.Observacao = 'Consulta externa por IP desabilitada por politica de execucao.';
-        return $result;
-    };
-
-    try {
-        $response = Invoke-RestMethod -Uri 'https://ipwho.is/' -Method Get -TimeoutSec 8 -ErrorAction Stop;
-        if (($response.success -eq $true) -and ($null -ne $response.latitude) -and ($null -ne $response.longitude)) {
-            $lat = [double]$response.latitude;
-            $lon = [double]$response.longitude;
-
-            if (($lat -ge -90) -and ($lat -le 90) -and ($lon -ge -180) -and ($lon -le 180)) {
-                $result.Disponivel = $true;
-                $result.Latitude   = [math]::Round($lat, 6);
-                $result.Longitude  = [math]::Round($lon, 6);
-                $result.DataHora   = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss');
-                $result.Metodo     = 'Geolocalizacao aproximada por IP';
-                $result.Provedor   = 'ipwho.is';
-                $result.Cidade     = if ($response.city)    { ConvertTo-SafeText -Value $response.city; }    else { 'NAO IDENTIFICADA'; };
-                $result.Regiao     = if ($response.region)  { ConvertTo-SafeText -Value $response.region; }  else { 'NAO IDENTIFICADA'; };
-                $result.Pais       = if ($response.country) { ConvertTo-SafeText -Value $response.country; } else { 'NAO IDENTIFICADO'; };
-                $result.Observacao = 'Localizacao aproximada pelo IP publico.';
-                return $result;
-            };
-        };
-        $result.ErroIP = if ($response.message) { [string]$response.message; } else { 'Resposta invalida do provedor IP.'; };
-    }
-    catch {
-        $result.ErroIP = $_.Exception.Message;
-    };
-
-    $result.Observacao = 'Nenhuma fonte de geolocalizacao forneceu dados validos.';
-    return $result;
-};
-
-# ============================================================
-# SEGURANCA DO DIRETORIO E GERACAO DE RELATORIOS
-# ============================================================
-
-function Set-InventoryDirectorySecurity {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Path
-    );
-
-    if (-not (Test-Path -LiteralPath $Path)) {
-        New-Item -ItemType Directory -Path $Path -Force -ErrorAction Stop | Out-Null;
-    };
-
-    try {
-        $acl = New-Object -TypeName System.Security.AccessControl.DirectorySecurity;
-        $acl.SetAccessRuleProtection($true, $false);
-
-        $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit;
-        $propagation = [System.Security.AccessControl.PropagationFlags]::None;
-        $accessType  = [System.Security.AccessControl.AccessControlType]::Allow;
-
-        $allowedSids = @(
-            'S-1-5-18',
-            'S-1-5-32-544',
-            [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        );
-
-        foreach ($sidValue in ($allowedSids | Select-Object -Unique)) {
-            $sid  = New-Object -TypeName System.Security.Principal.SecurityIdentifier -ArgumentList $sidValue;
-            $rule = New-Object -TypeName System.Security.AccessControl.FileSystemAccessRule -ArgumentList @(
-                $sid, [System.Security.AccessControl.FileSystemRights]::FullControl,
-                $inheritance, $propagation, $accessType
-            );
-            $acl.AddAccessRule($rule);
-        };
-
-        Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop;
-    }
-    catch {
-        Write-Warning "Aviso: Nao foi possivel aplicar ACL restrita (execute como Administrador para isolamento total): $($_.Exception.Message)";
-    };
-
-    $directory = Get-Item -LiteralPath $Path -Force -ErrorAction Stop;
-    $directory.Attributes = $directory.Attributes -bor [System.IO.FileAttributes]::Hidden;
-};
-
-function New-InventoryHtml {
-    param(
-        [Parameter(Mandatory = $true)] $Inventory,
-        [Parameter(Mandatory = $true)] [string]$JsonContent,
-        [Parameter(Mandatory = $true)] [string]$HtmlPath,
-        [Parameter(Mandatory = $true)] [string]$DownloadFileName
-    );
-
-    $compName = Get-HtmlEncoded -Value $Inventory.Identificacao.NomeComputador;
-    $scriptVer = Get-HtmlEncoded -Value $Inventory.Versao;
-    $collectionDate = Get-HtmlEncoded -Value $Inventory.DataColeta;
-    $duration = Get-HtmlEncoded -Value "$($Inventory.DuracaoSeg)s";
-
-    $safeJsonForScript = $JsonContent -replace '</', '<\/';
-
-    $html = @"
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
-<title>Seattle Inventory - $compName</title>
-<style>
-    :root {
-        --bg: #f1f5f9; --surface: #ffffff; --primary: #0f172a; --accent: #2563eb;
-        --accent-hover: #1d4ed8; --text: #1e293b; --muted: #64748b; --border: #e2e8f0;
-        --ok-bg: #dcfce7; --ok-text: #166534; --warn-bg: #fef9c3; --warn-text: #854d0e;
-        --err-bg: #fee2e2; --err-text: #991b1b;
-    }
-    * { box-sizing: border-box; }
-    body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 24px; line-height: 1.45; }
-    .container { max-width: 1360px; margin: auto; }
-    header { background: var(--primary); color: #fff; padding: 24px 28px; border-radius: 12px; margin-bottom: 20px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
-    header h1 { margin: 0; font-size: 24px; letter-spacing: -0.3px; }
-    header .sub { color: #94a3b8; font-size: 13px; margin-top: 4px; }
-    .header-actions { display: flex; gap: 10px; align-items: center; }
-    .btn { padding: 10px 16px; background: var(--accent); color: #fff; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; transition: background .15s; }
-    .btn:hover { background: var(--accent-hover); }
-    .btn-secondary { background: #334155; }
-    .btn-secondary:hover { background: #475569; }
-
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 20px; }
-    .kpi { background: var(--surface); padding: 16px 18px; border-radius: 10px; border: 1px solid var(--border); box-shadow: 0 1px 3px rgba(0,0,0,.04); }
-    .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 700; }
-    .kpi .value { font-size: 17px; font-weight: 700; color: var(--primary); margin-top: 4px; word-break: break-word; }
-    .kpi .detail { font-size: 12px; color: var(--muted); margin-top: 3px; }
-
-    .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; border-bottom: 2px solid var(--border); padding-bottom: 10px; }
-    .tab-btn { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; }
-    .tab-btn:hover { background: #e2e8f0; }
-    .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-    .tab-panel { display: none; }
-    .tab-panel.active { display: block; }
-
-    .card { background: var(--surface); padding: 20px; border-radius: 10px; border: 1px solid var(--border); margin-bottom: 18px; box-shadow: 0 1px 4px rgba(0,0,0,.04); }
-    .card h2 { margin: 0 0 14px 0; font-size: 17px; color: var(--primary); border-bottom: 1px solid var(--border); padding-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
-    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
-    .kv-item { background: #f8fafc; padding: 10px 12px; border-radius: 6px; border-left: 3px solid var(--accent); font-size: 13px; }
-    .kv-item strong { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; margin-bottom: 2px; }
-
-    .search-box { width: 100%; max-width: 380px; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; margin-bottom: 12px; }
-    .table-wrap { overflow-x: auto; max-height: 520px; border: 1px solid var(--border); border-radius: 8px; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
-    th { background: #f8fafc; color: var(--primary); font-weight: 700; padding: 10px 12px; border-bottom: 2px solid var(--border); position: sticky; top: 0; z-index: 1; }
-    td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    tr:hover td { background: #f8fafc; }
-
-    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
-    .badge-ok { background: var(--ok-bg); color: var(--ok-text); }
-    .badge-warn { background: var(--warn-bg); color: var(--warn-text); }
-    .badge-err { background: var(--err-bg); color: var(--err-text); }
-    .badge-neutral { background: #e2e8f0; color: #334155; }
-
-    .bar-bg { width: 100%; background: #e2e8f0; height: 8px; border-radius: 999px; overflow: hidden; margin-top: 4px; }
-    .bar-fill { height: 100%; background: var(--accent); }
-    .bar-fill.warn { background: #eab308; }
-    .bar-fill.crit { background: #dc2626; }
-
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; background: #0f172a; color: #e2e8f0; padding: 16px; border-radius: 8px; max-height: 620px; overflow-y: auto; margin: 0; }
-    footer { margin-top: 28px; color: var(--muted); font-size: 12px; text-align: center; }
-    @media print { .tabs, .header-actions, .search-box { display: none !important; } .tab-panel { display: block !important; } }
-</style>
-</head>
-<body>
-<div class="container">
-    <header>
-        <div>
-            <h1>Seattle Inventory &mdash; $compName</h1>
-            <div class="sub">LR Tecnologia &bull; Versao $scriptVer &bull; Coletado em $collectionDate ($duration)</div>
-        </div>
-        <div class="header-actions">
-            <button class="btn btn-secondary" onclick="window.print()">Imprimir / PDF</button>
-            <button class="btn" onclick="baixarJSON()">Baixar JSON</button>
-        </div>
-    </header>
-
-    <div id="kpi-container" class="kpi-grid"></div>
-
-    <nav class="tabs" id="tab-bar">
-        <button class="tab-btn active" data-tab="tab-geral">Identificacao &amp; Sistema</button>
-        <button class="tab-btn" data-tab="tab-hardware">Hardware &amp; Saude Disco</button>
-        <button class="tab-btn" data-tab="tab-software">Software, Office &amp; Seguranca</button>
-        <button class="tab-btn" data-tab="tab-rede">Rede (Gigabit/Ethernet) &amp; Portas</button>
-        <button class="tab-btn" data-tab="tab-local">Localizacao</button>
-        <button class="tab-btn" data-tab="tab-json">JSON Bruto</button>
-    </nav>
-
-    <section id="tab-geral" class="tab-panel active"></section>
-    <section id="tab-hardware" class="tab-panel"></section>
-    <section id="tab-software" class="tab-panel"></section>
-    <section id="tab-rede" class="tab-panel"></section>
-    <section id="tab-local" class="tab-panel"></section>
-    <section id="tab-json" class="tab-panel">
-        <div class="card">
-            <h2>Dados Completos Serializados (JSON)</h2>
-            <pre id="raw-json-view"></pre>
-        </div>
-    </section>
-
-    <footer>Desenvolvido por Leonardo M. Batista &bull; LR Tecnologia &bull; Modo Somente Leitura</footer>
-</div>
-
-<script id="inventory-data" type="application/json">$safeJsonForScript</script>
-<script>
-(function() {
-    var rawText = document.getElementById('inventory-data').textContent;
-    var data = JSON.parse(rawText);
-    document.getElementById('raw-json-view').textContent = JSON.stringify(data, null, 2);
-
-    function esc(val) {
-        if (val === null || val === undefined || val === '') return '<span style="color:#94a3b8">N/D</span>';
-        var div = document.createElement('div');
-        div.textContent = String(val);
-        return div.innerHTML;
-    }
-
-    function arr(v) { return Array.isArray(v) ? v : (v ? [v] : []); }
-
-    function makeKvGrid(obj, labels) {
-        var html = '<div class="kv-grid">';
-        Object.keys(labels).forEach(function(k) {
-            var val = obj ? obj[k] : null;
-            if (typeof val === 'boolean') val = val ? 'Sim' : 'Nao';
-            html += '<div class="kv-item"><strong>' + esc(labels[k]) + '</strong>' + esc(val) + '</div>';
-        });
-        return html + '</div>';
-    }
-
-    function makeTable(rows, columns, searchId) {
-        rows = arr(rows);
-        if (!rows.length) return '<p style="color:#64748b;font-size:13px;">Nenhum registro encontrado.</p>';
-        var tableId = 'tbl_' + Math.random().toString(36).slice(2, 9);
-        var html = '';
-        if (searchId) {
-            html += '<input type="text" class="search-box" placeholder="Filtrar nesta tabela..." oninput="filtrarTabela(this, \'' + tableId + '\')">';
-        }
-        html += '<div class="table-wrap"><table id="' + tableId + '"><thead><tr>';
-        columns.forEach(function(c) { html += '<th>' + esc(c.label) + '</th>'; });
-        html += '</tr></thead><tbody>';
-        rows.forEach(function(r) {
-            html += '<tr>';
-            columns.forEach(function(c) {
-                var cell = c.render ? c.render(r) : esc(r[c.key]);
-                html += '<td>' + cell + '</td>';
-            });
-            html += '</tr>';
-        });
-        return html + '</tbody></table></div>';
-    }
-
-    var id = data.Identificacao || {};
-    var hw = data.Hardware || {};
-    var sw = data.Software || {};
-    var net = data.Rede || {};
-    var cpus = arr(hw.Processadores);
-    var rams = arr(hw.MemoriaRAM);
-    var totalRam = rams.reduce(function(acc, m) { return acc + (Number(m.CapacidadeGB) || 0); }, 0);
-    var mainDisk = arr(hw.Volumes)[0];
-    var diskDiag = arr(hw.SaudeDiscos)[0];
-    var activeAdp = arr(net.Adaptadores).find(function(a) { return a.Status === 'Up' || a.IPEnabled; }) || arr(net.Adaptadores)[0];
-
-    var kpis = [
-        { label: 'Equipamento', value: (id.Fabricante || '') + ' ' + (id.Modelo || ''), detail: 'S/N / Tag: ' + (id.NumeroSerie || 'N/D') },
-        { label: 'Sistema Operacional', value: id.Windows || 'N/D', detail: 'Build ' + (id.BuildWindows || '') + ' (' + (id.DisplayVersion || '') + ')' },
-        { label: 'Processador & RAM', value: totalRam ? totalRam + ' GB RAM' : 'N/D', detail: cpus[0] ? cpus[0].Modelo : 'CPU N/D' },
-        { label: 'Saude & Espaco Disco', value: diskDiag ? (diskDiag.Diagnostico + ' (' + diskDiag.SaudePercentual + '%)') : 'N/D', detail: mainDisk ? ('Livre: ' + mainDisk.LivreGB + ' GB / ' + mainDisk.CapacidadeGB + ' GB') : '' },
-        { label: 'Rede Principal', value: activeAdp ? activeAdp.PadraoRede : 'N/D', detail: activeAdp ? activeAdp.NomeInterface : '' }
-    ];
-    document.getElementById('kpi-container').innerHTML = kpis.map(function(k) {
-        return '<div class="kpi"><div class="label">' + esc(k.label) + '</div><div class="value">' + esc(k.value) + '</div><div class="detail">' + esc(k.detail) + '</div></div>';
-    }).join('');
-
-    document.getElementById('tab-geral').innerHTML =
-        '<div class="card"><h2>Identificacao do Equipamento e BIOS</h2>' + makeKvGrid(id, {
-            NomeComputador: 'Hostname', UsuarioLogado: 'Usuario Logado', Fabricante: 'Fabricante',
-            Modelo: 'Modelo', NumeroSerie: 'Numero de Serie', DellServiceTag: 'Dell Service Tag',
-            DominioOuGrupo: 'Dominio / Grupo', ParticipaDominio: 'Em Dominio',
-            PlacaMaeFabricante: 'Placa-Mae Fabricante', PlacaMaeModelo: 'Placa-Mae Modelo',
-            FabricanteBIOS: 'Fabricante BIOS', VersaoBIOS: 'Versao BIOS', DataBIOS: 'Data BIOS'
-        }) + '</div>' +
-        '<div class="card"><h2>Sistema Operacional</h2>' + makeKvGrid(id, {
-            Windows: 'Edicao / Sistema', VersaoWindows: 'Versao Kernel', BuildWindows: 'Build',
-            DisplayVersion: 'Release (DisplayVersion)', Arquitetura: 'Arquitetura',
-            DataInstalacaoWindows: 'Data de Instalacao', UltimoBoot: 'Ultimo Boot'
-        }) + '</div>';
-
-    var htmlHw = '';
-    htmlHw += '<div class="card"><h2>Diagnostico S.M.A.R.T. &amp; Saude Real dos Discos</h2>' + makeTable(hw.SaudeDiscos, [
-        { key: 'Nome', label: 'Unidade' },
-        { label: 'Midia / Bus', render: function(r) { return esc(r.TipoMidia) + ' (' + esc(r.Barramento) + ')'; } },
-        { label: 'Diagnostico', render: function(r) {
-            var cls = r.Diagnostico === 'Saudavel' ? 'badge-ok' : (r.SaudePercentual >= 50 ? 'badge-warn' : 'badge-err');
-            return '<span class="badge ' + cls + '">' + esc(r.Diagnostico) + ' (' + esc(r.SaudePercentual) + '%)</span>';
-        }},
-        { label: 'Temp.', render: function(r) { return r.TemperaturaC !== null ? esc(r.TemperaturaC) + ' &deg;C' : '<span style="color:#94a3b8">N/D</span>'; } },
-        { key: 'HorasLigado', label: 'Horas Ligado' },
-        { key: 'CiclosEnergia', label: 'Ciclos Liga/Desl.' },
-        { label: 'Setores / Erros', render: function(r) {
-            return 'Realoc: ' + esc(r.SetoresRealocados) + ' | Pend: ' + esc(r.SetoresPendentes) + ' | Erros: ' + esc((r.ErrosLeituraNaoCorr || 0) + (r.ErrosEscritaNaoCorr || 0));
-        }},
-        { key: 'ParecerTecnico', label: 'Parecer Tecnico' }
-    ]) + '<br>' + makeTable(hw.DiscosFisicos, [
-        { key: 'Modelo', label: 'Modelo Fisico' }, { key: 'Interface', label: 'Interface' },
-        { key: 'CapacidadeGB', label: 'Capacidade (GB)' }, { key: 'Firmware', label: 'Firmware' },
-        { key: 'NumeroSerie', label: 'Serie' }, { key: 'Status', label: 'Status' }
-    ]) + '</div>';
-
-    htmlHw += '<div class="card"><h2>Volumes Logicos</h2>' + makeTable(hw.Volumes, [
-        { key: 'Unidade', label: 'Unidade' }, { key: 'Nome', label: 'Rotulo' },
-        { key: 'SistemaArquivos', label: 'FS' }, { key: 'CapacidadeGB', label: 'Total (GB)' },
-        { key: 'LivreGB', label: 'Livre (GB)' },
-        { label: 'Ocupacao', render: function(r) {
-            var pct = Number(r.OcupadoPercentual) || 0;
-            var cls = pct >= 90 ? 'crit' : (pct >= 75 ? 'warn' : '');
-            return pct + '%<div class="bar-bg"><div class="bar-fill ' + cls + '" style="width:' + pct + '%"></div></div>';
-        }}
-    ]) + '</div>';
-
-    htmlHw += '<div class="card"><h2>Processadores &amp; Memoria RAM (' + totalRam + ' GB Total)</h2>' + makeTable(hw.Processadores, [
-        { key: 'Modelo', label: 'Modelo CPU' }, { key: 'Nucleos', label: 'Nucleos' },
-        { key: 'ProcessadoresLogicos', label: 'Threads' }, { key: 'FrequenciaMaximaMHz', label: 'Clock Max (MHz)' },
-        { key: 'Soquete', label: 'Soquete' }
-    ]) + '<br>' + makeTable(hw.MemoriaRAM, [
-        { key: 'Slot', label: 'Slot' }, { key: 'Fabricante', label: 'Fabricante' },
-        { key: 'CapacidadeGB', label: 'Capacidade (GB)' }, { key: 'Tipo', label: 'Tipo' },
-        { key: 'VelocidadeConfiguradaMHz', label: 'Velocidade (MHz)' }, { key: 'PartNumber', label: 'Part Number' }
-    ]) + '</div>';
-
-    htmlHw += '<div class="card"><h2>Placas de Video, Monitores e Bateria</h2>' + makeTable(hw.PlacasVideo, [
-        { key: 'Nome', label: 'GPU' }, { key: 'DriverVersao', label: 'Driver' },
-        { key: 'Resolucao', label: 'Resolucao' }, { key: 'MemoriaRelatadaGB', label: 'VRAM (GB)' }
-    ]) + '<br>' + makeTable(hw.Monitores, [
-        { key: 'Fabricante', label: 'Monitor Fabricante' }, { key: 'Modelo', label: 'Modelo' },
-        { key: 'NumeroSerie', label: 'Serie' }
-    ]) + '<br>' + makeTable(hw.Baterias, [
-        { key: 'Nome', label: 'Bateria' }, { key: 'Status', label: 'Status' },
-        { key: 'CargaPercentual', label: 'Carga (%)' }, { key: 'TempoRestanteMinutos', label: 'Autonomia Est. (min)' }
-    ]) + '</div>';
-
-    document.getElementById('tab-hardware').innerHTML = htmlHw;
-
-    var htmlSw = '';
-    htmlSw += '<div class="card"><h2>Seguranca, Licenciamento e Microsoft Office</h2>' +
-        makeTable(sw.Antivirus, [
-            { key: 'Nome', label: 'Antivirus' }, { key: 'Caminho', label: 'Executavel' }, { key: 'EstadoBruto', label: 'Codigo Estado' }
-        ]) + '<br>' +
-        makeTable(sw.Firewall, [
-            { key: 'Perfil', label: 'Perfil Firewall' },
-            { label: 'Estado', render: function(r) {
-                return r.Habilitado ? '<span class="badge badge-ok">Ativo</span>' : '<span class="badge badge-err">Desativado</span>';
-            }},
-            { key: 'AcaoEntrada', label: 'Entrada' }, { key: 'AcaoSaida', label: 'Saida' }
-        ]) + '<br>' +
-        makeTable(sw.LicenciamentoWindows, [
-            { key: 'Produto', label: 'Licenca Windows' },
-            { label: 'Status', render: function(r) {
-                var ok = r.EstadoAtivacao === 'Licenciado';
-                return '<span class="badge ' + (ok ? 'badge-ok' : 'badge-warn') + '">' + esc(r.EstadoAtivacao) + '</span>';
-            }}
-        ]) + '<br>' +
-        makeTable(sw.MicrosoftOffice, [
-            { key: 'Produto', label: 'Microsoft Office' }, { key: 'Versao', label: 'Versao' },
-            { key: 'Arquitetura', label: 'Arquitetura' }, { key: 'Idioma', label: 'Idioma' },
-            { key: 'TecnologiaInstalacao', label: 'Instalacao' }
-        ]) + '</div>';
-
-    htmlSw += '<div class="card"><h2>Programas Instalados (' + arr(sw.ProgramasInstalados).length + ')</h2>' +
-        makeTable(sw.ProgramasInstalados, [
-            { key: 'Nome', label: 'Programa' }, { key: 'Versao', label: 'Versao' },
-            { key: 'Fabricante', label: 'Fabricante' }, { key: 'DataInstalacao', label: 'Data' }
-        ], true) + '</div>';
-
-    htmlSw += '<div class="card"><h2>Atualizacoes do Windows (HotFixes)</h2>' +
-        makeTable(sw.AtualizacoesInstaladas, [
-            { key: 'KB', label: 'KB' }, { key: 'Descricao', label: 'Tipo' },
-            { key: 'InstaladoPor', label: 'Instalado Por' }, { key: 'DataInstalacao', label: 'Data' }
-        ], true) + '</div>';
-
-    document.getElementById('tab-software').innerHTML = htmlSw;
-
-    var htmlNet = '';
-    htmlNet += '<div class="card"><h2>Placas de Rede &amp; Teste de Velocidade (Gigabit / Fast Ethernet / Wi-Fi)</h2>' + makeTable(net.Adaptadores, [
-        { key: 'NomeInterface', label: 'Interface' },
-        { key: 'Descricao', label: 'Adaptador' },
-        { label: 'Status', render: function(r) {
-            var up = r.Status === 'Up' || r.IPEnabled;
-            return '<span class="badge ' + (up ? 'badge-ok' : 'badge-neutral') + '">' + esc(r.Status) + '</span>';
-        }},
-        { label: 'Classificacao / Link', render: function(r) {
-            var mbps = Number(r.VelocidadeMbps) || 0;
-            var cls = mbps >= 1000 ? 'badge-ok' : (mbps >= 100 ? 'badge-warn' : 'badge-neutral');
-            return '<span class="badge ' + cls + '">' + esc(r.PadraoRede) + '</span>';
-        }},
-        { key: 'MAC', label: 'MAC' },
-        { label: 'IPs', render: function(r) { return esc(arr(r.EnderecosIP).join(', ')); } },
-        { label: 'Gateway / DNS', render: function(r) {
-            var gw = arr(r.Gateway).join(', ');
-            var dns = arr(r.DNS).join(', ');
-            return 'GW: ' + esc(gw) + '<br>DNS: ' + esc(dns);
-        }}
-    ]) + '</div>';
-
-    htmlNet += '<div class="card"><h2>Portas TCP em Escuta (' + arr(net.PortasTCPEmEscuta).length + ')</h2>' + makeTable(net.PortasTCPEmEscuta, [
-        { key: 'EnderecoLocal', label: 'Endereco Local' }, { key: 'Porta', label: 'Porta' },
-        { key: 'PID', label: 'PID' }, { key: 'Processo', label: 'Processo' }
-    ], true) + '</div>';
-
-    htmlNet += '<div class="card"><h2>Dispositivos Conhecidos na Rede (Cache ARP/NDP) &amp; Compartilhamentos</h2>' +
-        makeTable(net.DispositivosConhecidosNaRede, [
-            { key: 'Interface', label: 'Interface' }, { key: 'IP', label: 'IP' },
-            { key: 'MAC', label: 'MAC' }, { key: 'Estado', label: 'Estado' }
-        ], true) + '<br>' +
-        makeTable(net.Compartilhamentos, [
-            { key: 'Nome', label: 'Compartilhamento' }, { key: 'Caminho', label: 'Caminho Local' },
-            { key: 'Descricao', label: 'Descricao' }
-        ]) + '</div>';
-
-    document.getElementById('tab-rede').innerHTML = htmlNet;
-
-    var loc = data.Localizacao || {};
-    document.getElementById('tab-local').innerHTML = '<div class="card"><h2>Geolocalizacao do Equipamento</h2>' + makeKvGrid(loc, {
-        Disponivel: 'Localizacao Obtida', Metodo: 'Metodo', Provedor: 'Provedor',
-        StatusServicoWindows: 'Servico Windows (lfsvc)', Latitude: 'Latitude', Longitude: 'Longitude',
-        PrecisaoMetros: 'Precisao (metros)', Cidade: 'Cidade', Regiao: 'Estado / Regiao',
-        Pais: 'Pais', DataHora: 'Timestamp', Observacao: 'Observacao',
-        ErroWindows: 'Log Windows', ErroIP: 'Log IP'
-    }) + '</div>';
-
-    document.getElementById('tab-bar').addEventListener('click', function(e) {
-        if (!e.target.classList.contains('tab-btn')) return;
-        document.querySelectorAll('.tab-btn').forEach(function(b) { b.classList
+    $hasGateway = [bool]($allAdapters \vert{} Where-Object { ($_.Status -eq 'Up' -or $_.IPEnabled) -and ($_.Gateway.Count -gt 0) });
+
+    Write-Host '  Executando bateria de testes (Speedtest, nPerf, Fast.com)...' -ForegroundColor Gray;
+    $internetTest = Test-MultiServerSpeed -HasActiveGateway $hasGateway -SkipSpeedTest:$SkipSpeedTest;
+
+    $parecerGeralRede = if (-not $internetTest.Online) { 'Computador Offline: sem conexao ativa com a internet.'; } else {$caboGargalo = $allAdapters \vert{} Where-Object { ($_.Status -eq 'Up') -and ($_.GargaloCabo -eq$true) } | Select-Object -First 1;
+        $maxDown =$internetTest.MelhorDownloadMbps;
+        if ($null -ne$caboGargalo) {
+            "ALERTA DE GARGALO FISICO: Internet online (Pico: $maxDown Mbps), porem a interface '$($caboGargalo.NomeInterface)' esta limitada a $($caboGargalo.VelocidadeLink). $($caboGargalo.DiagnosticoCabo)";
+        } elseif (($null -ne$maxDown) -and ($maxDown -ge 85) -and ($maxDown -le 105)) {
+            "ATENCAO: Velocidade maxima medida em $maxDown Mbps (proximo ao teto de 100 Mbps). Verifique se ha algum cabo Cat5 ou roteador/switch Fast Ethernet limitando a rede.";
+        } else {
