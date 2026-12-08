@@ -448,10 +448,6 @@ function Get-OfficeInventory {
 
             LocalInstalacao = $null
         }
-    }
-
-    return @($results | Sort-Object Produto, Versao -Unique)
-}
 
     return @($results | Sort-Object Produto, Versao -Unique)
 }
@@ -1863,8 +1859,14 @@ function Get-ComputerLocation {
         Software = $software
 
         Rede = $network
+# --------------------------------------------------------
+# GEOLOCALIZACAO
+# --------------------------------------------------------
 
-        Localizacao = $location
+Write-Host ''
+Write-Host '[6/7] Identificando localizacao...' -ForegroundColor Green
+
+$location = Get-ComputerLocation
 
         Limitacoes = @(
 
