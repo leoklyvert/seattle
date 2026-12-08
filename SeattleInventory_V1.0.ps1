@@ -1,7 +1,7 @@
 # ============================================================
-# SEATTLE INVENTORY V2.1.0
+# SEATTLE INVENTORY V2.2.1
 # LR Tecnologia
-# Auditoria Completa, Diagnostico Profundo de Memoria RAM, Rede e Motor de Saude
+# Auditoria Completa, Diagnostico Profundo de Memoria RAM, Rede/Wi-Fi (PT-BR/EN), Speedtest Nacional e Motor de Saude
 #
 # Compatibilidade: Windows 10/11 | PowerShell 5.1+
 # Modo: Somente Leitura | Execucao Local
@@ -112,6 +112,35 @@ function Get-WifiFrequencyFromChannel {
     return 'N/D';
 };
 
+function Invoke-NetshOemLines {
+    param([string]$Arguments);
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo;
+        $psi.FileName = 'netsh.exe';
+        $psi.Arguments = $Arguments;
+        $psi.RedirectStandardOutput = $true;
+        $psi.RedirectStandardError = $true;
+        $psi.UseShellExecute = $false;
+        $psi.CreateNoWindow = $true;
+        try {
+            $oemCp = [System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage;
+            $psi.StandardOutputEncoding = [System.Text.Encoding]::GetEncoding($oemCp);
+        } catch {
+            $psi.StandardOutputEncoding = [System.Text.Encoding]::GetEncoding(850);
+        };
+
+        $proc = New-Object System.Diagnostics.Process;
+        $proc.StartInfo = $psi;
+        [void]$proc.Start();
+        $stdout = $proc.StandardOutput.ReadToEnd();
+        $proc.WaitForExit(5000);
+        if (-not [string]::IsNullOrWhiteSpace($stdout)) {
+            return @($stdout -split "`r?`n");
+        };
+    } catch {};
+    return @();
+};
+
 # ============================================================
 # 1. IDENTIFICACAO E SISTEMA
 # ============================================================
@@ -176,7 +205,6 @@ function Get-MemoryDiagnosticsDetailed {
     $ramFreeGB  = if ($osMem.FreePhysicalMemory)     { [math]::Round($osMem.FreePhysicalMemory / 1MB, 2); }     else { $null; };
     $ramUsedPct = if ($ramTotalGB -gt 0) { [math]::Round((($ramTotalGB - $ramFreeGB) / $ramTotalGB) * 100, 1); } else { $null; };
 
-    # Total de slots fisicos disponiveis na placa-mae
     $memArrays = @(Get-CimInstance -ClassName Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue);
     $totalSlotsPlaca = ($memArrays | Measure-Object -Property MemoryDevices -Sum).Sum;
     $maxCapacidadePlacaGB = if ($memArrays.Count -gt 0 -and $memArrays[0].MaxCapacity -gt 0) {
@@ -229,7 +257,6 @@ function Get-MemoryDiagnosticsDetailed {
         "$modulosInstalados modulo(s) instalado(s)";
     };
 
-    # 1. Busca historico de erros no Diagnostico de Memoria do Windows (mdsched.exe)
     $errosEncontrados = @();
     $historicoTestes = @();
     try {
@@ -249,7 +276,6 @@ function Get-MemoryDiagnosticsDetailed {
         };
     } catch {};
 
-    # 2. Busca erros de hardware/ECC de memoria no WHEA-Logger (ultimos 30 dias)
     try {
         $wheaEvents = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WHEA-Logger'; StartTime = (Get-Date).AddDays(-30) } -MaxEvents 15 -ErrorAction Stop;
         foreach ($wev in @($wheaEvents)) {
@@ -260,7 +286,6 @@ function Get-MemoryDiagnosticsDetailed {
         };
     } catch {};
 
-    # 3. Teste ativo rapido de integridade de alocacao e escrita/leitura de checksum em RAM livre (16 MB)
     $testeAtivoStatus = 'Aprovado (0 erros de leitura/escrita)';
     try {
         $testSize = 16 * 1024 * 1024;
@@ -740,7 +765,7 @@ function Get-SoftwareInventory {
 };
 
 # ============================================================
-# 5. REDE: CABO, WI-FI, ROTAS, PROXY, VPN E SPEEDTEST
+# 5. REDE: CABO, WI-FI, ROTAS, PROXY, VPN E SPEEDTEST NACIONAL
 # ============================================================
 
 function Get-WifiDetailedDiagnostics {
@@ -749,49 +774,106 @@ function Get-WifiDetailedDiagnostics {
         Canal = $null; FrequenciaBanda = 'N/D'; TipoRadio = 'N/D'; TaxaRxMbps = $null; TaxaTxMbps = $null
     };
     $visibleNetworks = @();
-    try {
-        $wlanInterfaces = & netsh wlan show interfaces 2>$null;
-        if ($wlanInterfaces) {
-            foreach ($line in $wlanInterfaces) {
-                if ($line -match '^\s*SSID\s*:\s*(.+)$') { $currentWifi.SSID = $Matches[1].Trim(); $currentWifi.Conectado = $true; };
-                if ($line -match '^\s*BSSID\s*:\s*(.+)$') { $currentWifi.BSSID = $Matches[1].Trim(); };
-                if ($line -match '^\s*(?:Sinal|Signal)\s*:\s*(\d+)%') { $currentWifi.IntensidadeSinal = [int]$Matches[1]; };
-                if ($line -match '^\s*(?:Canal|Channel)\s*:\s*(\d+)') {
-                    $ch = [int]$Matches[1]; $currentWifi.Canal = $ch; $currentWifi.FrequenciaBanda = Get-WifiFrequencyFromChannel -Channel $ch;
-                };
-                if ($line -match '^\s*(?:Tipo de r.dio|Radio type)\s*:\s*(.+)$') { $currentWifi.TipoRadio = $Matches[1].Trim(); };
-                if ($line -match '^\s*(?:Taxa de recep..o|Receive rate)\s*\(Mbps\)\s*:\s*([\d\.]+)') { $currentWifi.TaxaRxMbps = [double]$Matches[1]; };
-                if ($line -match '^\s*(?:Taxa de transmiss.o|Transmit rate)\s*\(Mbps\)\s*:\s*([\d\.]+)') { $currentWifi.TaxaTxMbps = [double]$Matches[1]; };
-            };
-        };
-        $wlanNetworks = & netsh wlan show networks mode=bssid 2>$null;
-        if ($wlanNetworks) {
-            $curSsid = ''; $curAuth = ''; $curSignal = $null; $curChannel = $null; $curRadio = '';
-            foreach ($line in $wlanNetworks) {
-                if ($line -match '^SSID\s+\d+\s*:\s*(.*)$') {
-                    if ($curSsid -ne '') {
-                        $visibleNetworks += [PSCustomObject]@{
-                            SSID = if ($curSsid) { $curSsid; } else { '[Rede Oculta]'; }; Seguranca = $curAuth;
-                            IntensidadeSinal = $curSignal; Canal = $curChannel;
-                            Banda = if ($curChannel) { Get-WifiFrequencyFromChannel -Channel $curChannel; } else { 'N/D'; }; PadraoRadio = $curRadio
-                        };
+
+    # 1. Fallback/Complemento nativo via Windows NetAdapter e NetConnectionProfile
+    if (Get-Command -Name Get-NetAdapter -ErrorAction SilentlyContinue) {
+        try {
+            $wifiAdp = Get-NetAdapter -ErrorAction SilentlyContinue |
+                Where-Object { ($_.Status -eq 'Up') -and ($_.Name -match 'Wi-Fi|Wireless|WLAN' -or $_.InterfaceDescription -match 'Wi-Fi|Wireless|802\.11|WLAN' -or $_.PhysicalMediaType -match '802\.11') } |
+                Select-Object -First 1;
+
+            if ($null -ne $wifiAdp) {
+                $currentWifi.Conectado = $true;
+                if ($wifiAdp.ReceiveLinkSpeed -gt 0)  { $currentWifi.TaxaRxMbps = [math]::Round($wifiAdp.ReceiveLinkSpeed / 1000000, 1); };
+                if ($wifiAdp.TransmitLinkSpeed -gt 0) { $currentWifi.TaxaTxMbps = [math]::Round($wifiAdp.TransmitLinkSpeed / 1000000, 1); };
+
+                if (Get-Command -Name Get-NetConnectionProfile -ErrorAction SilentlyContinue) {
+                    $prof = Get-NetConnectionProfile -InterfaceIndex $wifiAdp.ifIndex -ErrorAction SilentlyContinue | Select-Object -First 1;
+                    if (($null -ne $prof) -and (-not [string]::IsNullOrWhiteSpace($prof.Name))) {
+                        $currentWifi.SSID = ConvertTo-SafeText -Value $prof.Name;
                     };
-                    $curSsid = $Matches[1].Trim(); $curAuth = ''; $curSignal = $null; $curChannel = $null; $curRadio = '';
-                }
-                elseif ($line -match '^\s*(?:Autentica..o|Authentication)\s*:\s*(.+)$') { $curAuth = $Matches[1].Trim(); }
-                elseif ($line -match '^\s*(?:Sinal|Signal)\s*:\s*(\d+)%' -and $null -eq $curSignal) { $curSignal = [int]$Matches[1]; }
-                elseif ($line -match '^\s*(?:Canal|Channel)\s*:\s*(\d+)' -and $null -eq $curChannel) { $curChannel = [int]$Matches[1]; }
-                elseif ($line -match '^\s*(?:Tipo de r.dio|Radio type)\s*:\s*(.+)$' -and $curRadio -eq '') { $curRadio = $Matches[1].Trim(); };
-            };
-            if ($curSsid -ne '') {
-                $visibleNetworks += [PSCustomObject]@{
-                    SSID = if ($curSsid) { $curSsid; } else { '[Rede Oculta]'; }; Seguranca = $curAuth;
-                    IntensidadeSinal = $curSignal; Canal = $curChannel;
-                    Banda = if ($curChannel) { Get-WifiFrequencyFromChannel -Channel $curChannel; } else { 'N/D'; }; PadraoRadio = $curRadio
                 };
             };
+        } catch {};
+    };
+
+    # 2. Leitura detalhada via netsh com encoding OEM correto (CP850/CP437)
+    $wlanInterfaces = Invoke-NetshOemLines -Arguments 'wlan show interfaces';
+    if ($wlanInterfaces.Count -gt 0) {
+        foreach ($line in $wlanInterfaces) {
+            if ($line -match '^\s*(?:Estado|State)\s*:\s*(.+)$') {
+                $st = $Matches[1].Trim();
+                if ($st -match 'conectado|connected' -and $st -notmatch 'desconectado|disconnected') {
+                    $currentWifi.Conectado = $true;
+                };
+            };
+            if ($line -match '^\s*SSID\s*:\s*(.+)$') {
+                $valSsid = $Matches[1].Trim();
+                if (-not [string]::IsNullOrWhiteSpace($valSsid)) {
+                    $currentWifi.SSID = $valSsid;
+                    $currentWifi.Conectado = $true;
+                };
+            };
+            if ($line -match '^\s*(?:AP\s+)?BSSID\s*:\s*(.+)$') {
+                $currentWifi.BSSID = $Matches[1].Trim();
+            };
+            if ($line -match '^\s*(?:Sinal|Signal)\s*:\s*(\d+)%') {
+                $currentWifi.IntensidadeSinal = [int]$Matches[1];
+            };
+            if ($line -match '^\s*(?:Canal|Channel)\s*:\s*(\d+)') {
+                $ch = [int]$Matches[1];
+                $currentWifi.Canal = $ch;
+                if ($currentWifi.FrequenciaBanda -eq 'N/D') {
+                    $currentWifi.FrequenciaBanda = Get-WifiFrequencyFromChannel -Channel $ch;
+                };
+            };
+            if ($line -match '^\s*(?:Banda|Band)\s*:\s*(.+)$') {
+                $currentWifi.FrequenciaBanda = $Matches[1].Trim();
+            };
+            if ($line -match '^\s*(?:Tipo de r.dio|Radio type)\s*:\s*(.+)$') {
+                $currentWifi.TipoRadio = $Matches[1].Trim();
+            };
+            if ($line -match '^\s*(?:Taxa de recep..o|Receive rate)\s*\(Mbps\)\s*:\s*([\d\.,]+)') {
+                $currentWifi.TaxaRxMbps = [double]($Matches[1] -replace ',', '.');
+            };
+            if ($line -match '^\s*(?:Taxa de transmiss.o|Transmit rate)\s*\(Mbps\)\s*:\s*([\d\.,]+)') {
+                $currentWifi.TaxaTxMbps = [double]($Matches[1] -replace ',', '.');
+            };
         };
-    } catch {};
+    };
+
+    # 3. Escaneamento de redes visiveis ao redor
+    $wlanNetworks = Invoke-NetshOemLines -Arguments 'wlan show networks mode=bssid';
+    if ($wlanNetworks.Count -gt 0) {
+        $curSsid = ''; $curAuth = ''; $curSignal = $null; $curChannel = $null; $curRadio = ''; $curBand = '';
+        foreach ($line in $wlanNetworks) {
+            if ($line -match '^SSID\s+\d+\s*:\s*(.*)$') {
+                if ($curSsid -ne '' -or $null -ne $curSignal) {
+                    $bandFinal = if ($curBand) { $curBand; } elseif ($curChannel) { Get-WifiFrequencyFromChannel -Channel $curChannel; } else { 'N/D'; };
+                    $visibleNetworks += [PSCustomObject]@{
+                        SSID = if ($curSsid) { $curSsid; } else { '[Rede Oculta]'; }; Seguranca = $curAuth;
+                        IntensidadeSinal = $curSignal; Canal = $curChannel;
+                        Banda = $bandFinal; PadraoRadio = $curRadio
+                    };
+                };
+                $curSsid = $Matches[1].Trim(); $curAuth = ''; $curSignal = $null; $curChannel = $null; $curRadio = ''; $curBand = '';
+            }
+            elseif ($line -match '^\s*(?:Autentica..o|Authentication)\s*:\s*(.+)$') { $curAuth = $Matches[1].Trim(); }
+            elseif ($line -match '^\s*(?:Sinal|Signal)\s*:\s*(\d+)%' -and $null -eq $curSignal) { $curSignal = [int]$Matches[1]; }
+            elseif ($line -match '^\s*(?:Canal|Channel)\s*:\s*(\d+)' -and $null -eq $curChannel) { $curChannel = [int]$Matches[1]; }
+            elseif ($line -match '^\s*(?:Banda|Band)\s*:\s*(.+)$' -and $curBand -eq '') { $curBand = $Matches[1].Trim(); }
+            elseif ($line -match '^\s*(?:Tipo de r.dio|Radio type)\s*:\s*(.+)$' -and $curRadio -eq '') { $curRadio = $Matches[1].Trim(); };
+        };
+        if ($curSsid -ne '' -or $null -ne $curSignal) {
+            $bandFinal = if ($curBand) { $curBand; } elseif ($curChannel) { Get-WifiFrequencyFromChannel -Channel $curChannel; } else { 'N/D'; };
+            $visibleNetworks += [PSCustomObject]@{
+                SSID = if ($curSsid) { $curSsid; } else { '[Rede Oculta]'; }; Seguranca = $curAuth;
+                IntensidadeSinal = $curSignal; Canal = $curChannel;
+                Banda = $bandFinal; PadraoRadio = $curRadio
+            };
+        };
+    };
+
     return [PSCustomObject]@{ ConexaoAtiva = $currentWifi; RedesVisiveis = @($visibleNetworks | Sort-Object IntensidadeSinal -Descending) };
 };
 
@@ -865,12 +947,27 @@ function New-ConfiguredWebClient {
 };
 
 function Invoke-SingleNodeBenchmark {
-    param([string]$PlatformName, [string]$ServerLabel, [string]$OriginHeader, [string]$PingUrl, [string]$DownloadUrl, [string]$UploadUrl, [int]$UploadBytes = 4000000);
+    param(
+        [string]$PlatformName,
+        [string]$ServerLabel,
+        [string]$OriginHeader,
+        [string]$PingUrl,
+        [string]$DownloadUrl,
+        [string]$UploadUrl,
+        [int]$UploadBytes = 5000000
+    );
 
     $nodeResult = [PSCustomObject]@{
-        Plataforma = $PlatformName; Servidor = $ServerLabel; Disponivel = $false;
-        Status = 'Falha / Offline'; PingMs = $null; JitterMs = $null;
-        DownloadMbps = $null; UploadMbps = $null; DataHoraTeste = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); Observacao = ''
+        Plataforma    = $PlatformName;
+        Servidor      = $ServerLabel;
+        Disponivel    = $false;
+        Status        = 'Falha / Offline';
+        PingMs        = $null;
+        JitterMs      = $null;
+        DownloadMbps  = $null;
+        UploadMbps    = $null;
+        DataHoraTeste = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss');
+        Observacao    = ''
     };
 
     $pings = @();
@@ -883,60 +980,104 @@ function Invoke-SingleNodeBenchmark {
             $null = $wcPing.DownloadData("$PingUrl$($sep)t=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())_$p");
             $sw.Stop();
             $pings += [double]$sw.Elapsed.TotalMilliseconds;
-        } catch { $sw.Stop(); }
-        finally { if ($null -ne $wcPing) { try { $wcPing.Dispose(); } catch {}; }; };
+        }
+        catch {
+            $sw.Stop();
+        }
+        finally {
+            if ($null -ne $wcPing) { try { $wcPing.Dispose(); } catch {}; };
+        };
     };
 
-    if ($pings.Count -eq 0) { $nodeResult.Observacao = 'Servidor inacessivel.'; return $nodeResult; };
+    if ($pings.Count -eq 0) {
+        $nodeResult.Observacao = 'Servidor nacional inacessivel ou bloqueado pelo firewall/proxy.';
+        return $nodeResult;
+    };
 
-    $nodeResult.Disponivel = $true; $nodeResult.Status = 'Concluido';
-    $nodeResult.PingMs = [math]::Round((($pings | Measure-Object -Average).Average), 0);
+    $nodeResult.Disponivel = $true;
+    $nodeResult.Status     = 'Concluido';
+    $nodeResult.PingMs     = [math]::Round((($pings | Measure-Object -Average).Average), 0);
+
     if ($pings.Count -ge 2) {
         $diffs = @();
-        for ($j = 1; $j -lt $pings.Count; $j++) { $diffs += [math]::Abs($pings[$j] - $pings[$j - 1]); };
+        for ($j = 1; $j -lt $pings.Count; $j++) {
+            $diffs += [math]::Abs($pings[$j] - $pings[$j - 1]);
+        };
         $nodeResult.JitterMs = [math]::Round((($diffs | Measure-Object -Average).Average), 1);
-    } else { $nodeResult.JitterMs = 0; };
+    } else {
+        $nodeResult.JitterMs = 0;
+    };
 
     $wcDown = $null;
     try {
         $wcDown = New-ConfiguredWebClient -OriginUrl $OriginHeader;
+        $sepD = if ($DownloadUrl -match '\?') { '&' } else { '?' };
+        $finalDownUrl = "$DownloadUrl$($sepD)nocache=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())";
+
         $swDown = [System.Diagnostics.Stopwatch]::StartNew();
-        $bytesDown = $wcDown.DownloadData($DownloadUrl);
+        $bytesDown = $wcDown.DownloadData($finalDownUrl);
         $swDown.Stop();
+
         if (($null -ne $bytesDown) -and ($bytesDown.Length -gt 0) -and ($swDown.Elapsed.TotalSeconds -gt 0)) {
             $nodeResult.DownloadMbps = [math]::Round((([double]$bytesDown.Length * 8.0) / $swDown.Elapsed.TotalSeconds) / 1000000.0, 2);
         };
-    } catch { $nodeResult.Observacao = "Erro download: $($_.Exception.Message)"; }
-    finally { if ($null -ne $wcDown) { try { $wcDown.Dispose(); } catch {}; }; };
+    }
+    catch {
+        $nodeResult.Observacao = "Falha no download: $($_.Exception.Message)";
+    }
+    finally {
+        if ($null -ne $wcDown) { try { $wcDown.Dispose(); } catch {}; };
+    };
 
     if (-not [string]::IsNullOrWhiteSpace($UploadUrl)) {
         $wcUp = $null;
         try {
             $payload = New-Object byte[] $UploadBytes;
             (New-Object System.Random).NextBytes($payload);
+
             $wcUp = New-ConfiguredWebClient -OriginUrl $OriginHeader;
             $wcUp.Headers.Add('Content-Type', 'application/octet-stream');
+
+            $sepU = if ($UploadUrl -match '\?') { '&' } else { '?' };
+            $finalUpUrl = "$UploadUrl$($sepU)nocache=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())";
+
             $swUp = [System.Diagnostics.Stopwatch]::StartNew();
-            $null = $wcUp.UploadData($UploadUrl, 'POST', $payload);
+            $null = $wcUp.UploadData($finalUpUrl, 'POST', $payload);
             $swUp.Stop();
+
             if ($swUp.Elapsed.TotalSeconds -gt 0) {
                 $nodeResult.UploadMbps = [math]::Round((([double]$UploadBytes * 8.0) / $swUp.Elapsed.TotalSeconds) / 1000000.0, 2);
             };
-        } catch {}
-        finally { if ($null -ne $wcUp) { try { $wcUp.Dispose(); } catch {}; }; };
+        }
+        catch {}
+        finally {
+            if ($null -ne $wcUp) { try { $wcUp.Dispose(); } catch {}; };
+        };
     };
 
-    if ([string]::IsNullOrWhiteSpace($nodeResult.Observacao)) { $nodeResult.Observacao = 'Afericao concluida.'; };
+    if ([string]::IsNullOrWhiteSpace($nodeResult.Observacao)) {
+        $nodeResult.Observacao = 'Afericao nacional concluida.';
+    };
+
     return $nodeResult;
 };
 
 function Test-MultiServerSpeed {
-    param([bool]$HasActiveGateway, [switch]$SkipSpeedTest);
+    param(
+        [bool]$HasActiveGateway,
+        [switch]$SkipSpeedTest
+    );
 
     $summary = [PSCustomObject]@{
-        Online = $false; StatusTexto = 'Computador Offline'; IPPublico = 'N/D'; ProvedorISP = 'N/D';
-        MelhorDownloadMbps = $null; MelhorUploadMbps = $null; MenorPingMs = $null;
-        ServidoresTestados = @(); Observacao = 'Nenhuma conexao ativa com a internet detectada.'
+        Online             = $false;
+        StatusTexto        = 'Computador Offline';
+        IPPublico          = 'N/D';
+        ProvedorISP        = 'N/D';
+        MelhorDownloadMbps = $null;
+        MelhorUploadMbps   = $null;
+        MenorPingMs        = $null;
+        ServidoresTestados = @();
+        Observacao         = 'Nenhuma conexao ativa com a internet detectada.'
     };
 
     if (-not $HasActiveGateway) {
@@ -947,17 +1088,22 @@ function Test-MultiServerSpeed {
     try {
         $ipInfo = Invoke-RestMethod -Uri 'https://ipwho.is/' -Method Get -TimeoutSec 5 -ErrorAction Stop;
         if ($ipInfo.success -eq $true) {
-            $summary.Online = $true; $summary.StatusTexto = 'Online';
-            $summary.IPPublico = ConvertTo-SafeText -Value $ipInfo.ip;
+            $summary.Online      = $true;
+            $summary.StatusTexto = 'Online';
+            $summary.IPPublico   = ConvertTo-SafeText -Value $ipInfo.ip;
             $summary.ProvedorISP = if ($ipInfo.connection -and $ipInfo.connection.isp) { ConvertTo-SafeText -Value $ipInfo.connection.isp; } else { 'Nao identificado'; };
         };
-    } catch {
+    }
+    catch {
         try {
-            $null = Invoke-WebRequest -Uri 'https://proof.ovh.net/files/1Mb.dat' -Method Head -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop;
-            $summary.Online = $true; $summary.StatusTexto = 'Online';
-        } catch {
-            $summary.Online = $false; $summary.StatusTexto = 'Computador Offline';
-            $summary.Observacao = 'Computador Offline: sem acesso a internet.';
+            $null = Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=64' -Method Get -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop;
+            $summary.Online      = $true;
+            $summary.StatusTexto = 'Online';
+        }
+        catch {
+            $summary.Online      = $false;
+            $summary.StatusTexto = 'Computador Offline';
+            $summary.Observacao  = 'Computador Offline: sem acesso a internet.';
             return $summary;
         };
     };
@@ -968,16 +1114,41 @@ function Test-MultiServerSpeed {
     };
 
     $testResults = @();
-    Write-Host '    [1/3] Testando Cloudflare Speed Edge...' -ForegroundColor DarkGray;
-    $testResults += Invoke-SingleNodeBenchmark -PlatformName 'Cloudflare Speed' -ServerLabel 'speed.cloudflare.com (Anycast)' -OriginHeader 'https://speed.cloudflare.com' -PingUrl 'https://speed.cloudflare.com/__down?bytes=64' -DownloadUrl 'https://speed.cloudflare.com/__down?bytes=15000000' -UploadUrl 'https://speed.cloudflare.com/__up' -UploadBytes 5000000;
 
-    Write-Host '    [2/3] Testando Tele2 / Backbone EU...' -ForegroundColor DarkGray;
-    $testResults += Invoke-SingleNodeBenchmark -PlatformName 'Tele2 / Backbone EU' -ServerLabel 'speedtest.tele2.net (10MB)' -OriginHeader '' -PingUrl 'https://speedtest.tele2.net/1MB.zip' -DownloadUrl 'https://speedtest.tele2.net/10MB.zip' -UploadUrl '';
+    # 1. nPerf Brasil (Equinix SP / IX.br - Download + Upload + Ping)
+    Write-Host '    [1/3] Testando nPerf Brasil (Sao Paulo / IX.br)...' -ForegroundColor DarkGray;
+    $testResults += Invoke-SingleNodeBenchmark `
+        -PlatformName 'nPerf Brasil' `
+        -ServerLabel 'Equinix SP / nPerf Edge Brasil' `
+        -OriginHeader 'https://www.nperf.com' `
+        -PingUrl 'https://sao-br.nperf.net/ping' `
+        -DownloadUrl 'https://sao-br.nperf.net/download?size=15000000' `
+        -UploadUrl 'https://sao-br.nperf.net/upload' `
+        -UploadBytes 5000000;
 
-    Write-Host '    [3/3] Testando OVH Proof Audit...' -ForegroundColor DarkGray;
-    $testResults += Invoke-SingleNodeBenchmark -PlatformName 'OVH Proof Audit' -ServerLabel 'proof.ovh.net (10Mb.dat)' -OriginHeader '' -PingUrl 'https://proof.ovh.net/files/1Mb.dat' -DownloadUrl 'https://proof.ovh.net/files/10Mb.dat' -UploadUrl '';
+    # 2. Cloudflare Speed Brasil (PoP Local Anycast GRU/CNF/GIG - Download + Upload + Ping)
+    Write-Host '    [2/3] Testando Cloudflare Speed Brasil (Anycast Local)...' -ForegroundColor DarkGray;
+    $testResults += Invoke-SingleNodeBenchmark `
+        -PlatformName 'Cloudflare Brasil' `
+        -ServerLabel 'speed.cloudflare.com (PoP Nacional)' `
+        -OriginHeader 'https://speed.cloudflare.com' `
+        -PingUrl 'https://speed.cloudflare.com/__down?bytes=64' `
+        -DownloadUrl 'https://speed.cloudflare.com/__down?bytes=15000000' `
+        -UploadUrl 'https://speed.cloudflare.com/__up' `
+        -UploadBytes 5000000;
+
+    # 3. Backbone Academico RNP / UFPR (Curitiba/SP IX.br - Download Nacional)
+    Write-Host '    [3/3] Testando Backbone RNP / UFPR Brasil (IX.br)...' -ForegroundColor DarkGray;
+    $testResults += Invoke-SingleNodeBenchmark `
+        -PlatformName 'RNP / UFPR Brasil' `
+        -ServerLabel 'mirror.ufpr.br (Backbone Nacional IX.br)' `
+        -OriginHeader '' `
+        -PingUrl 'https://mirror.ufpr.br/' `
+        -DownloadUrl 'https://mirror.ufpr.br/archlinux/iso/latest/archlinux-bootstrap-x86_64.tar.zst' `
+        -UploadUrl '';
 
     $summary.ServidoresTestados = $testResults;
+
     $validDown = @($testResults | Where-Object { $null -ne $_.DownloadMbps } | Select-Object -ExpandProperty DownloadMbps);
     $validUp   = @($testResults | Where-Object { $null -ne $_.UploadMbps }   | Select-Object -ExpandProperty UploadMbps);
     $validPing = @($testResults | Where-Object { $null -ne $_.PingMs }       | Select-Object -ExpandProperty PingMs);
@@ -985,7 +1156,8 @@ function Test-MultiServerSpeed {
     if ($validDown.Count -gt 0) { $summary.MelhorDownloadMbps = ($validDown | Measure-Object -Maximum).Maximum; };
     if ($validUp.Count -gt 0)   { $summary.MelhorUploadMbps   = ($validUp | Measure-Object -Maximum).Maximum; };
     if ($validPing.Count -gt 0) { $summary.MenorPingMs        = ($validPing | Measure-Object -Minimum).Minimum; };
-    $summary.Observacao = 'Bateria multi-servidor concluida em 3 plataformas abertas.';
+
+    $summary.Observacao = 'Bateria nacional concluida em 3 servidores brasileiros (nPerf, Cloudflare BR e RNP/UFPR).';
     return $summary;
 };
 
@@ -1044,7 +1216,7 @@ function Get-NetworkInventory {
     };
 
     $hasGateway = [bool]($allAdapters | Where-Object { ($_.Status -eq 'Up' -or $_.IPEnabled) -and ($_.Gateway.Count -gt 0) });
-    Write-Host '  Executando bateria multi-servidor de velocidade...' -ForegroundColor Gray;
+    Write-Host '  Executando bateria nacional de velocidade (nPerf / Cloudflare / RNP)...' -ForegroundColor Gray;
     $internetTest = Test-MultiServerSpeed -HasActiveGateway $hasGateway -SkipSpeedTest:$SkipSpeedTest;
 
     $parecerGeralRede = if (-not $internetTest.Online) {
@@ -1543,7 +1715,7 @@ function New-InventoryHtml {
             Disponivel: 'Obtida', Metodo: 'Metodo', Cidade: 'Cidade', Regiao: 'Estado', Pais: 'Pais', Latitude: 'Latitude', Longitude: 'Longitude', Observacao: 'Observacao'
         }) + '</div>';
 
-    // ABA 2: Memoria RAM (Modulos, Capacidade Individual, Slots, Frequencias, Fabricante, Serie, DDR, Erros)
+    // ABA 2: Memoria RAM
     var memErrList = arr(mem.ErrosEncontrados);
     var memAlertCls = memErrList.length > 0 ? 'alert-err' : (mem.AlertasFrequenciaXMP > 0 ? 'alert-warn' : 'alert-ok');
     var memAlertMsg = memErrList.length > 0
@@ -1656,7 +1828,7 @@ function New-InventoryHtml {
             { key: 'Pior', label: 'Pior' }, { key: 'Bruto', label: 'Valor Bruto' }
         ], true) + '</div>';
 
-    // ABA 5: Rede, Wi-Fi, Proxy, VPN, Rotas e Speedtest
+    // ABA 5: Rede, Wi-Fi, Proxy, VPN, Rotas e Speedtest Nacional
     var inet = net.TesteVelocidadeInternet || {};
     var wifi = (net.WiFi && net.WiFi.ConexaoAtiva) ? net.WiFi.ConexaoAtiva : {};
     var pvpn = net.ProxyEVPN || {};
@@ -1665,7 +1837,7 @@ function New-InventoryHtml {
 
     var servers = arr(inet.ServidoresTestados);
     var laudoHtml = '<div class="speed-laudo"><div class="speed-laudo-header">' +
-        '<div><div class="speed-laudo-title">Laudo Multi-Servidor de Velocidade (Cloudflare / Tele2 / OVH)</div>' +
+        '<div><div class="speed-laudo-title">Laudo Nacional de Velocidade (nPerf Brasil / Cloudflare BR / RNP)</div>' +
         '<div class="speed-laudo-meta">Provedor (ISP): <strong>' + esc(inet.ProvedorISP) + '</strong> &bull; IP Publico: <strong>' + esc(inet.IPPublico) + '</strong></div></div>' +
         '<div><span class="badge ' + (inet.Online ? 'badge-ok' : 'badge-err') + '">' + esc(inet.StatusTexto) + '</span></div></div>';
 
@@ -1790,7 +1962,7 @@ function New-InventoryHtml {
 try {
     Clear-Host;
     Write-Host '================================================' -ForegroundColor Cyan;
-    Write-Host '           SEATTLE INVENTORY V2.1.0' -ForegroundColor Cyan;
+    Write-Host '           SEATTLE INVENTORY V2.2.1' -ForegroundColor Cyan;
     Write-Host '                 LR TECNOLOGIA' -ForegroundColor Cyan;
     Write-Host '================================================' -ForegroundColor Cyan;
     Write-Host '';
@@ -1809,7 +1981,7 @@ try {
     Write-Host '[4/8] Software, servicos, seguranca e eventos Windows...' -ForegroundColor Green;
     $software = Get-SoftwareInventory;
 
-    Write-Host '[5/8] Rede, Wi-Fi, rotas, proxy, VPN e Speedtest...' -ForegroundColor Green;
+    Write-Host '[5/8] Rede, Wi-Fi, rotas, proxy, VPN e Speedtest Nacional...' -ForegroundColor Green;
     $network = Get-NetworkInventory -SkipSpeedTest:$DisableInternetSpeedTest;
 
     Write-Host '[6/8] Geolocalizacao...' -ForegroundColor Green;
@@ -1823,7 +1995,7 @@ try {
 
     $inventory = [PSCustomObject]@{
         Produto       = 'Seattle Inventory';
-        Versao        = '2.1.0';
+        Versao        = '2.2.1';
         Desenvolvedor = 'LR Tecnologia';
         DataColeta    = $finish.ToString('yyyy-MM-dd HH:mm:ss');
         InicioColeta  = $start.ToString('yyyy-MM-dd HH:mm:ss');
