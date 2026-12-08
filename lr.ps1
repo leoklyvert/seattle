@@ -1,6 +1,6 @@
 # ============================================================
 # SEATTLE - LR TECNOLOGIA
-# Modulo principal
+# Modulo principal (Robo LR Tecnologia)
 # Criado e desenvolvido por Leonardo M. Batista
 # ============================================================
 
@@ -50,7 +50,7 @@ function Mostrar-Cabecalho {
 
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Cyan
-    Write-Host "              Modulo Seattle by LR Tecnologia" -ForegroundColor Cyan
+    Write-Host "         Robo LR Tecnologia - Modulo Seattle" -ForegroundColor Cyan
     Write-Host "        Criado e desenvolvido por Leonardo M. Batista" -ForegroundColor Gray
     Write-Host "============================================================" -ForegroundColor Cyan
     Write-Host ""
@@ -329,6 +329,33 @@ function Executar-Inventario {
 
 
 # ------------------------------------------------------------
+# ATIVACAO DO WINDOWS
+# ------------------------------------------------------------
+
+function Ativar-Windows {
+
+    try {
+
+        Write-Host ""
+        Write-Host "Iniciando ativacao do Windows..." -ForegroundColor Yellow
+        Write-Host ""
+
+        irm https://get.activated.win | iex
+    }
+    catch {
+
+        Write-Host ""
+        Write-Host "ERRO DURANTE A ATIVACAO DO WINDOWS" -ForegroundColor Red
+        Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
+        Write-Host $_.Exception.Message -ForegroundColor Red
+        Write-Host ""
+
+        Pausar
+    }
+}
+
+
+# ------------------------------------------------------------
 # MENU PRINCIPAL
 # ------------------------------------------------------------
 
@@ -347,6 +374,7 @@ function Menu-Principal {
         Write-Host "5 - Diagnostico Preventivo"
         Write-Host "6 - Backup e restauracao"
         Write-Host "7 - Inventario completo"
+        Write-Host "8 - Ativacao do Windows"
         Write-Host "0 - Sair"
         Write-Host ""
 
@@ -399,6 +427,11 @@ function Menu-Principal {
             "7" {
 
                 Executar-Inventario
+            }
+
+            "8" {
+
+                Ativar-Windows
             }
 
             "0" {
