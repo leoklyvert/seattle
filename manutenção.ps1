@@ -1,12 +1,13 @@
 # ============================================================
 # SEATTLE - LR TECNOLOGIA
 # Modulo: Manutencao & Maximizacao de Desempenho (Autonomo)
-# Versao 3.1.0
+# Versao 3.2.0
 #
 # Execucao direta e transparente (Zero-Interacao):
 # - Detecta automaticamente Desktop vs Notebook e SSD vs HDD
 # - Cria Ponto de Restauracao, backup do Registro e script de reversao
-# - Desinstala OneDrive, desativa recursos nao usados, telemetria e core parking
+# - Desativa UAC (gerenciado pelo servidor), desinstala OneDrive e remove bloatwares
+# - Desativa recursos nao usados, telemetria e core parking
 # - Libera RAM, limpa caches (Temp, Windows Update, Navegadores, Teams) e otimiza NTFS
 # - Exibe relatorio detalhado de todas as modificacoes feitas ao final
 #
@@ -21,7 +22,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
-$Versao = '3.1.0'
+$Versao = '3.2.0'
 
 $PastaBase    = Join-Path $env:ProgramData 'LR Tecnologia\Seattle\Manutencao'
 $PastaLogs    = Join-Path $PastaBase 'Logs'
@@ -134,7 +135,7 @@ function Invoke-RollbackTotal {
     }
 
     if (Test-Path -LiteralPath $ScriptReversao) {
-        Write-Host 'Restaurando servicos, plano de energia e chaves do Registro...' -ForegroundColor Cyan
+        Write-Host 'Restaurando servicos, UAC, plano de energia e chaves do Registro...' -ForegroundColor Cyan
         & $ScriptReversao
         Write-Host 'Reversao concluida com sucesso! Recomenda-se reiniciar o computador.' -ForegroundColor Green
         Write-Log 'Rollback total executado pelo usuario.'
@@ -231,6 +232,12 @@ try {
     if ($m.Success) { $planoOriginalGuid = $m.Value }
 } catch {}
 
+$uacOriginal = 1
+try {
+    $uacVal = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'EnableLUA' -ErrorAction SilentlyContinue).EnableLUA
+    if ($null -ne $uacVal) { $uacOriginal = [int]$uacVal }
+} catch {}
+
 $servicosAlvo = @(
     @{ Name = 'Fax';              Desc = 'Servico de Fax legado' },
     @{ Name = 'MapsBroker';       Desc = 'Gerenciador de Mapas Baixados' },
@@ -260,6 +267,7 @@ if (-not (Test-Path -LiteralPath $ArquivoEstado)) {
     $baseline = [pscustomobject]@{
         DataCaptura       = (Get-Date).ToString('o')
         PlanoEnergiaGuid  = $planoOriginalGuid
+        EnableLUAOriginal = $uacOriginal
         Servicos          = $estadoServicos
     }
     $baseline | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ArquivoEstado -Encoding UTF8
@@ -278,6 +286,9 @@ if (-not (Test-Path -LiteralPath $ArquivoEstado)) {
             $linhasReversao += "Start-Service -Name '$($sv.Name)'"
         }
     }
+    $linhasReversao += "Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'EnableLUA' -Value $uacOriginal"
+    $linhasReversao += "Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'ConsentPromptBehaviorAdmin' -Value 5"
+    $linhasReversao += "Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'PromptOnSecureDesktop' -Value 1"
     $linhasReversao += 'Remove-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling" -Name "PowerThrottlingOff"'
     $linhasReversao += 'Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl" -Name "Win32PrioritySeparation" -Value 2'
     $linhasReversao += 'Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "MenuShowDelay" -Value "400"'
@@ -289,10 +300,24 @@ Add-RelatorioItem -Categoria 'Salvaguarda' -Modificacao 'Ponto de Restauracao do
 Add-RelatorioItem -Categoria 'Salvaguarda' -Modificacao 'Exportacao de Backup .REG e Script de Reversao' -Status 'Salvo em ProgramData'
 
 # ------------------------------------------------------------
-# ETAPA 2: DESINSTALACAO DO ONEDRIVE
+# ETAPA 2: DESATIVACAO DE UAC, ONEDRIVE E BLOATWARES
 # ------------------------------------------------------------
-Write-Host '[2/8] Removendo Microsoft OneDrive e entradas residuais...' -ForegroundColor Green
+Write-Host '[2/8] Desativando UAC, removendo OneDrive e limpando bloatwares...' -ForegroundColor Green
 
+# Desativacao do UAC (gerenciado centralmente pelo servidor)
+if ($isAdmin) {
+    $uacPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+    $uacOk1 = Set-RegistryValueSafe -Path $uacPath -Name 'EnableLUA' -Value 0 -Type 'DWord'
+    $uacOk2 = Set-RegistryValueSafe -Path $uacPath -Name 'ConsentPromptBehaviorAdmin' -Value 0 -Type 'DWord'
+    $uacOk3 = Set-RegistryValueSafe -Path $uacPath -Name 'PromptOnSecureDesktop' -Value 0 -Type 'DWord'
+    if ($uacOk1 -and $uacOk2 -and $uacOk3) {
+        Add-RelatorioItem -Categoria 'Sistema & UAC' -Modificacao 'Controle de Conta de Usuario (UAC / EnableLUA=0)' -Status 'Desativado (Requer reinicio)'
+    } else {
+        Add-RelatorioItem -Categoria 'Sistema & UAC' -Modificacao 'Controle de Conta de Usuario (UAC)' -Status 'Falha ao aplicar'
+    }
+}
+
+# Desinstalacao do Microsoft OneDrive
 try {
     Stop-Process -Name 'OneDrive' -Force -ErrorAction SilentlyContinue
 } catch {}
@@ -307,7 +332,6 @@ $setupOneDrive = $candidatosOneDrive | Where-Object { Test-Path -LiteralPath $_ 
 if ($setupOneDrive) {
     try {
         Start-Process -FilePath $setupOneDrive -ArgumentList '/uninstall' -Wait -NoNewWindow -ErrorAction Stop
-        # Remove inicializacao automatica residual e icone da barra lateral do Explorer
         Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OneDrive' -ErrorAction SilentlyContinue
         if ($isAdmin) {
             Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive' -Name 'DisableFileSyncNGSC' -Value 1 -Type 'DWord' | Out-Null
@@ -321,6 +345,55 @@ if ($setupOneDrive) {
 } else {
     Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive' -Status 'Nao instalado / Ja removido'
 }
+
+# Remocao de bloatwares consumidores pre-instalados (preserva Store, Calc, SnippingTool, Photos e Office)
+$bloatApps = @(
+    'Clipchamp.Clipchamp',
+    'Microsoft.549981C3F5F10',          # Cortana legado
+    'Microsoft.BingFinance',
+    'Microsoft.BingNews',
+    'Microsoft.BingSports',
+    'Microsoft.BingWeather',
+    'Microsoft.GamingApp',
+    'Microsoft.GetHelp',
+    'Microsoft.Getstarted',
+    'Microsoft.MicrosoftOfficeHub',     # App promocional "Obter o Office"
+    'Microsoft.MicrosoftSolitaireCollection',
+    'Microsoft.MixedReality.Portal',
+    'Microsoft.People',
+    'Microsoft.PowerAutomateDesktop',
+    'Microsoft.SkypeApp',
+    'Microsoft.Todos',
+    'Microsoft.WindowsFeedbackHub',
+    'Microsoft.WindowsMaps',
+    'Microsoft.Xbox.TCUI',
+    'Microsoft.XboxApp',
+    'Microsoft.XboxGameOverlay',
+    'Microsoft.XboxGamingOverlay',
+    'Microsoft.XboxIdentityProvider',
+    'Microsoft.XboxSpeechToTextOverlay',
+    'Microsoft.YourPhone',              # Vincular ao Celular
+    'Microsoft.ZuneMusic',              # Groove / Media Player legado
+    'Microsoft.ZuneVideo',              # Filmes e TV
+    'MicrosoftCorporationII.QuickAssist',
+    'Microsoft.Copilot'                 # Copilot consumidor
+)
+
+$removidosCount = 0
+foreach ($app in $bloatApps) {
+    $pkg = Get-AppxPackage -Name $app -AllUsers -ErrorAction SilentlyContinue
+    if ($pkg) {
+        $pkg | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
+        $removidosCount++
+    }
+    if ($isAdmin) {
+        Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -eq $app } |
+            Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null
+    }
+}
+Write-Log "Bloatwares removidos: $removidosCount pacotes."
+Add-RelatorioItem -Categoria 'Debloat Apps' -Modificacao 'Bloatwares consumidores (Xbox, Bing, Clipchamp, Copilot, etc.)' -Status "$removidosCount removidos"
 
 # ------------------------------------------------------------
 # ETAPA 3: DESTRAVAMENTO DE CPU, ENERGIA E PRIORIDADE DE PROCESSOS
@@ -370,7 +443,7 @@ if ($isAdmin) {
 }
 
 # ------------------------------------------------------------
-# ETAPA 4: DESATIVAR RECURSOS NAO USADOS, TELEMETRIA E BLOAT
+# ETAPA 4: DESATIVAR RECURSOS NAO USADOS, TELEMETRIA E SERVICOS
 # ------------------------------------------------------------
 Write-Host '[4/8] Desativando recursos nao usados, telemetria e processos em segundo plano...' -ForegroundColor Green
 
@@ -585,7 +658,7 @@ Write-Host " ESPACO TOTAL RECUPERADO : $(Format-ByteSize $totalEspacoLiberado)" 
 Write-Host " LOG COMPLETO            : $ArquivoLog" -ForegroundColor Gray
 Write-Host " SCRIPT DE REVERSAO      : $ScriptReversao" -ForegroundColor Gray
 Write-Host '================================================================================' -ForegroundColor Green
-Write-Host 'Recomendacao: Reinicie o computador para consolidar todos os ajustes.' -ForegroundColor Yellow
+Write-Host 'Recomendacao: Reinicie o computador para consolidar UAC, kernel e servicos.' -ForegroundColor Yellow
 
 Write-Log "Manutencao v$Versao concluida em ${duracao}s. Espaco total recuperado: $(Format-ByteSize $totalEspacoLiberado)."
 
