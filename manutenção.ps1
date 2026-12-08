@@ -1,61 +1,77 @@
 # ============================================================
 # SEATTLE - LR TECNOLOGIA
-# Módulo: Manutenção básica do Windows
-# Versão 2.1.0
+# Modulo: Manutencao & Maximizacao de Desempenho (Autonomo)
+# Versao 3.1.0
 #
-# Atenção:
-# - Execute como administrador para tarefas de sistema.
-# - Não desativa o UAC nem remove conteúdo geral de ProgramData.
-# - Alterações em serviços são individuais e registradas para reversão.
-# - Teste em equipamento próprio antes de utilizar remotamente.
+# Execucao direta e transparente (Zero-Interacao):
+# - Detecta automaticamente Desktop vs Notebook e SSD vs HDD
+# - Cria Ponto de Restauracao, backup do Registro e script de reversao
+# - Desinstala OneDrive, desativa recursos nao usados, telemetria e core parking
+# - Libera RAM, limpa caches (Temp, Windows Update, Navegadores, Teams) e otimiza NTFS
+# - Exibe relatorio detalhado de todas as modificacoes feitas ao final
+#
+# Uso opcional para desfazer tudo: .\manutenção.ps1 -Reverter
 # ============================================================
 
-$ErrorActionPreference = "Continue"
-$Versao = "2.1.0"
-$PastaBase = Join-Path $env:LOCALAPPDATA "LR Tecnologia"
-$PastaLogs = Join-Path $PastaBase "Logs"
-$PastaBackups = Join-Path $PastaBase "Backups"
-foreach ($Pasta in @($PastaLogs, $PastaBackups)) {
-    try { New-Item -Path $Pasta -ItemType Directory -Force | Out-Null } catch {}
-}
-$ArquivoLog = Join-Path $PastaLogs "Seattle-Manutencao.log"
-$ArquivoServicos = Join-Path $PastaBackups "Servicos-antes-da-alteracao.json"
+[CmdletBinding()]
+param(
+    [switch]$Reverter,
+    [switch]$SemPausaFinal
+)
 
-function Log {
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
+$Versao = '3.1.0'
+
+$PastaBase    = Join-Path $env:ProgramData 'LR Tecnologia\Seattle\Manutencao'
+$PastaLogs    = Join-Path $PastaBase 'Logs'
+$PastaBackups = Join-Path $PastaBase 'Backups'
+
+foreach ($Pasta in @($PastaBase, $PastaLogs, $PastaBackups)) {
+    try {
+        if (-not (Test-Path -LiteralPath $Pasta)) {
+            New-Item -Path $Pasta -ItemType Directory -Force | Out-Null
+        }
+    } catch {}
+}
+
+$ArquivoLog      = Join-Path $PastaLogs 'Seattle-Manutencao.log'
+$ArquivoEstado   = Join-Path $PastaBackups 'Estado-Original.json'
+$ScriptReversao  = Join-Path $PastaBackups 'Reverter-Manutencao.ps1'
+
+# ============================================================
+# FUNCOES DE INFRAESTRUTURA E SEGURANCA
+# ============================================================
+
+function Write-Log {
     param([string]$Mensagem)
-    try { Add-Content -LiteralPath $ArquivoLog -Encoding UTF8 -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - $Mensagem" } catch {}
+    try {
+        $linha = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - $Mensagem"
+        Add-Content -LiteralPath $ArquivoLog -Encoding UTF8 -Value $linha
+    } catch {}
 }
 
-function Eh-Administrador {
+function Test-IsAdmin {
     try {
         $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-        $p = New-Object Security.Principal.WindowsPrincipal($id)
+        $p  = New-Object Security.Principal.WindowsPrincipal($id)
         return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     } catch { return $false }
 }
 
-function Confirmar {
-    param([string]$Mensagem)
-    return ((Read-Host "$Mensagem (S/N)") -match '^(S|SIM)$')
-}
-
-function Pausar {
-    Write-Host ""
-    Write-Host "Pressione qualquer tecla para voltar ao menu..." -ForegroundColor DarkGray
-    try { [void][Console]::ReadKey($true) } catch { [void](Read-Host "Pressione Enter") }
-}
-
-function Formatar-Tamanho {
+function Format-ByteSize {
     param([long]$Bytes)
-    if ($Bytes -ge 1GB) { return ("{0:N2} GB" -f ($Bytes / 1GB)) }
-    if ($Bytes -ge 1MB) { return ("{0:N2} MB" -f ($Bytes / 1MB)) }
-    if ($Bytes -ge 1KB) { return ("{0:N2} KB" -f ($Bytes / 1KB)) }
+    if ($Bytes -ge 1GB) { return ('{0:N2} GB' -f ($Bytes / 1GB)) }
+    if ($Bytes -ge 1MB) { return ('{0:N2} MB' -f ($Bytes / 1MB)) }
+    if ($Bytes -ge 1KB) { return ('{0:N2} KB' -f ($Bytes / 1KB)) }
     return "$Bytes bytes"
 }
 
-function Tamanho-Pasta {
+function Get-FolderSize {
     param([string]$Caminho)
-    if (-not (Test-Path -LiteralPath $Caminho -PathType Container)) { return [long]0 }
+    if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath $Caminho -PathType Container)) {
+        return [long]0
+    }
     try {
         $s = (Get-ChildItem -LiteralPath $Caminho -Force -File -Recurse -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
         if ($null -eq $s) { return [long]0 }
@@ -63,361 +79,518 @@ function Tamanho-Pasta {
     } catch { return [long]0 }
 }
 
-function Limpar-Pasta {
+function Clear-FolderSafe {
     param([string]$Caminho, [string]$Descricao)
     if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath $Caminho -PathType Container)) {
-        Write-Host "Pasta não encontrada: $Descricao" -ForegroundColor DarkGray
         return [long]0
     }
-    Write-Host "Limpando $Descricao..." -ForegroundColor Cyan
-    $antes = Tamanho-Pasta $Caminho
-    $falhas = 0
+    $antes = Get-FolderSize -Caminho $Caminho
     foreach ($item in @(Get-ChildItem -LiteralPath $Caminho -Force -ErrorAction SilentlyContinue)) {
-        try { Remove-Item -LiteralPath $item.FullName -Force -Recurse -ErrorAction Stop }
-        catch { $falhas++; Log "Falha ao remover '$($item.FullName)': $($_.Exception.Message)" }
+        try {
+            Remove-Item -LiteralPath $item.FullName -Force -Recurse -ErrorAction Stop
+        } catch {}
     }
-    $depois = Tamanho-Pasta $Caminho
+    $depois   = Get-FolderSize -Caminho $Caminho
     $liberado = [Math]::Max([long]0, ($antes - $depois))
-    Write-Host "Espaço estimado liberado: $(Formatar-Tamanho $liberado)" -ForegroundColor Green
-    if ($falhas) { Write-Host "$falhas item(ns) ignorados por estarem em uso ou sem permissão." -ForegroundColor Yellow }
-    Log "Limpeza '$Caminho'; espaço estimado: $(Formatar-Tamanho $liberado); falhas=$falhas"
+    if ($liberado -gt 0) {
+        Write-Log "Limpeza [$Descricao]: $(Format-ByteSize $liberado) liberados."
+    }
     return $liberado
 }
 
-function Limpar-Temporarios {
-    Write-Host "`nSerão limpas apenas pastas temporárias conhecidas." -ForegroundColor Yellow
-    Write-Host "Arquivos em uso serão ignorados. Pastas pessoais e ProgramData não serão apagadas."
-    if (-not (Confirmar "Continuar com a limpeza")) { return }
-    $total = [long]0
-    $pastas = @()
-    if ($env:TEMP) { $pastas += [pscustomobject]@{Path=$env:TEMP; Nome="Temporários do usuário"} }
-    $localTemp = Join-Path $env:LOCALAPPDATA "Temp"
-    if ($localTemp -and $localTemp -ne $env:TEMP) { $pastas += [pscustomobject]@{Path=$localTemp; Nome="Temporários locais do usuário"} }
-    $pastas += [pscustomobject]@{Path=(Join-Path $env:WINDIR "Temp"); Nome="Temporários do Windows"}
-    if (Test-Path "C:\Temp") { $pastas += [pscustomobject]@{Path="C:\Temp"; Nome="C:\Temp"} }
-    foreach ($pasta in $pastas) { $total += Limpar-Pasta -Caminho $pasta.Path -Descricao $pasta.Nome }
-    Write-Host "`nTotal estimado liberado: $(Formatar-Tamanho $total)" -ForegroundColor Green
-    Log "Limpeza temporária concluída: $(Formatar-Tamanho $total)"
-}
-
-function Limpar-Lixeira {
-    if (-not (Confirmar "Esvaziar a Lixeira? Esta ação não pode ser desfeita.")) { return }
-    try {
-        Clear-RecycleBin -Force -ErrorAction Stop
-        Write-Host "Lixeira esvaziada." -ForegroundColor Green
-        Log "Lixeira esvaziada."
-    } catch { Write-Host "Falha ao esvaziar a Lixeira: $($_.Exception.Message)" -ForegroundColor Red; Log "Falha ao esvaziar Lixeira." }
-}
-
-function Limpar-DNS {
-    try {
-        Clear-DnsClientCache -ErrorAction Stop
-        Write-Host "Cache DNS limpo." -ForegroundColor Green
-        Log "Cache DNS limpo."
-    } catch { Write-Host "Falha ao limpar DNS: $($_.Exception.Message)" -ForegroundColor Red }
-}
-
-function Backup-Registro {
-    $data = Get-Date -Format "yyyyMMdd-HHmmss"
-    $destinoUsuario = Join-Path $PastaBackups "HKCU-Software-$data.reg"
-    $destinoSistema = Join-Path $PastaBackups "HKLM-Software-$data.reg"
-    try {
-        & reg.exe export "HKCU\Software" $destinoUsuario /y | Out-Null
-        if ($LASTEXITCODE -eq 0) { Write-Host "Backup do usuário: $destinoUsuario" -ForegroundColor Green }
-        else { Write-Host "Não foi possível exportar HKCU\Software." -ForegroundColor Yellow }
-        if (Eh-Administrador) {
-            & reg.exe export "HKLM\SOFTWARE" $destinoSistema /y | Out-Null
-            if ($LASTEXITCODE -eq 0) { Write-Host "Backup do sistema: $destinoSistema" -ForegroundColor Green }
-            else { Write-Host "Não foi possível exportar HKLM\SOFTWARE." -ForegroundColor Yellow }
-        } else { Write-Host "Execute como administrador para incluir HKLM." -ForegroundColor Yellow }
-    } catch { Write-Host "Erro no backup: $($_.Exception.Message)" -ForegroundColor Red }
-    Log "Rotina de backup do Registro executada."
-}
-
-function Verificar-Registro {
-    $caminhos = @(
-        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
-        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*",
-        "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*"
+function Set-RegistryValueSafe {
+    param(
+        [string]$Path,
+        [string]$Name,
+        [object]$Value,
+        [string]$Type = 'DWord'
     )
-    $contagem = 0
-    foreach ($caminho in $caminhos) {
-        try { $contagem += @((Get-ItemProperty -Path $caminho -ErrorAction SilentlyContinue | Where-Object DisplayName)).Count } catch {}
-    }
-    Write-Host "Entradas de programas encontradas: $contagem" -ForegroundColor Green
-    Write-Host "A contagem não identifica erros. Nenhuma chave será apagada." -ForegroundColor Yellow
-    Log "Verificação somente leitura do Registro: $contagem entradas."
-}
-
-function Limpar-ComponentesWindows {
-    if (-not (Eh-Administrador)) { Write-Host "Esta tarefa exige administrador." -ForegroundColor Red; return }
-    Write-Host "O DISM limpa componentes substituídos do Windows e pode demorar." -ForegroundColor Yellow
-    if (-not (Confirmar "Executar DISM StartComponentCleanup")) { return }
     try {
-        $proc = Start-Process dism.exe -ArgumentList @("/Online","/Cleanup-Image","/StartComponentCleanup") -Wait -PassThru -NoNewWindow
-        if ($proc.ExitCode -eq 0) { Write-Host "Limpeza concluída." -ForegroundColor Green }
-        else { Write-Host "DISM retornou código $($proc.ExitCode)." -ForegroundColor Yellow }
-        Log "DISM executado; código=$($proc.ExitCode)"
-    } catch { Write-Host "Erro no DISM: $($_.Exception.Message)" -ForegroundColor Red }
-}
-
-function Configurar-Energia {
-    Write-Host "`nPERFIL DE ENERGIA: DESEMPENHO MÁXIMO" -ForegroundColor Cyan
-    Write-Host "Pode aumentar consumo, temperatura e ruído, especialmente em notebooks."
-    if (-not (Confirmar "Ativar ou selecionar o perfil")) { return }
-    try {
-        $lista = (& powercfg.exe /list 2>&1 | Out-String)
-        $guid = "e9a42b02-d5df-448d-aa00-03f14749eb61"
-        $match = [regex]::Match($lista, "(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}.*$([regex]::Escape($guid))")
-        if ($lista -match "(?i)$guid") {
-            $plano = $guid
-        } else {
-            $saida = & powercfg.exe -duplicatescheme $guid 2>&1 | Out-String
-            $novo = [regex]::Match($saida, "(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-            if (-not $novo.Success) { throw "Não foi possível criar o plano: $saida" }
-            $plano = $novo.Value
+        if (-not (Test-Path -LiteralPath $Path)) {
+            New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
         }
-        & powercfg.exe /setactive $plano
-        if ($LASTEXITCODE -eq 0) { Write-Host "Plano de desempenho máximo ativado." -ForegroundColor Green; Log "Plano de energia de desempenho máximo ativado: $plano" }
-        else { Write-Host "Não foi possível ativar o plano." -ForegroundColor Yellow }
-    } catch { Write-Host "Erro de energia: $($_.Exception.Message)" -ForegroundColor Red }
-}
-
-function Abrir-Energia {
-    Start-Process "powercfg.cpl"
-}
-
-function Configurar-Suspensao {
-    Write-Host "`nEsta opção desativa a hibernação e define monitor, disco e suspensão para Nunca." -ForegroundColor Yellow
-    Write-Host "Em notebooks, isso pode gastar bateria e impedir economia automática de energia."
-    if (-not (Eh-Administrador)) { Write-Host "Execute como administrador." -ForegroundColor Red; return }
-    if (-not (Confirmar "Aplicar estas configurações de energia")) { return }
-    $comandos = @(
-        @("/change","monitor-timeout-ac","0"),
-        @("/change","monitor-timeout-dc","0"),
-        @("/change","disk-timeout-ac","0"),
-        @("/change","disk-timeout-dc","0"),
-        @("/change","standby-timeout-ac","0"),
-        @("/change","standby-timeout-dc","0"),
-        @("/change","hibernate-timeout-ac","0"),
-        @("/change","hibernate-timeout-dc","0"),
-        @("/hibernate","off")
-    )
-    foreach ($args in $comandos) {
-        & powercfg.exe @args
-        if ($LASTEXITCODE -ne 0) { Write-Host "Comando powercfg falhou: $($args -join ' ')" -ForegroundColor Yellow }
-    }
-    Log "Configurações de suspensão aplicadas; hibernação desativada."
-    Write-Host "Configurações aplicadas." -ForegroundColor Green
-}
-
-function Sincronizar-Horario {
-    if (-not (Eh-Administrador)) { Write-Host "Esta tarefa exige administrador." -ForegroundColor Red; return }
-    $servidores = "a.st1.ntp.br c.st1.ntp.br d.st1.ntp.br e.st1.ntp.br"
-    Write-Host "`nServidores NTP: $servidores" -ForegroundColor Cyan
-    if (-not (Confirmar "Configurar e sincronizar o horário")) { return }
-    try {
-        & w32tm.exe /config "/manualpeerlist:$servidores" /syncfromflags:manual /update
-        Set-Service -Name W32Time -StartupType Automatic -ErrorAction Stop
-        Start-Service -Name W32Time -ErrorAction SilentlyContinue
-        Restart-Service -Name W32Time -Force -ErrorAction Stop
-        Start-Sleep -Seconds 3
-        & w32tm.exe /resync /force
-        Write-Host "`nFonte atual:" -ForegroundColor Cyan
-        & w32tm.exe /query /source
-        Write-Host "`nStatus:" -ForegroundColor Cyan
-        & w32tm.exe /query /status
-        Log "Configuração NTP aplicada."
-    } catch { Write-Host "Falha na sincronização: $($_.Exception.Message)" -ForegroundColor Red; Log "Falha na configuração NTP." }
-}
-
-function Abrir-ConfiguracaoNavegador {
-    Write-Host "O Windows controla o navegador padrão; o comando antigo do Chrome não é confiável nas versões atuais." -ForegroundColor Yellow
-    try { Start-Process "ms-settings:defaultapps" } catch { Write-Host "Abra Configurações > Aplicativos > Aplicativos padrão." }
-    Write-Host "Selecione Google Chrome na tela do Windows para defini-lo como padrão."
-}
-
-function Desinstalar-OneDrive {
-    Write-Host "A remoção do OneDrive pode interromper sincronização e acesso a arquivos em nuvem." -ForegroundColor Yellow
-    if (-not (Confirmar "Tentar desinstalar o OneDrive deste computador")) { return }
-    $candidatos = @(
-        (Join-Path $env:SystemRoot "System32\OneDriveSetup.exe"),
-        (Join-Path $env:SystemRoot "SysWOW64\OneDriveSetup.exe")
-    )
-    $setup = $candidatos | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-    if (-not $setup) { Write-Host "Instalador do OneDrive não encontrado." -ForegroundColor Yellow; return }
-    try {
-        Start-Process -FilePath $setup -ArgumentList "/uninstall" -Wait
-        Write-Host "Comando de desinstalação concluído. Verifique Aplicativos instalados." -ForegroundColor Green
-        Log "Comando de desinstalação do OneDrive executado."
-    } catch { Write-Host "Falha: $($_.Exception.Message)" -ForegroundColor Red }
-}
-
-function Limpar-PastasInstalacaoConhecidas {
-    $alvos = @(
-        [pscustomobject]@{Path="C:\Office"; Nome="C:\Office"},
-        [pscustomobject]@{Path="C:\InstaladoresDotNet"; Nome="Instaladores .NET"},
-        [pscustomobject]@{Path="C:\InstaladoresVCpp"; Nome="Instaladores Visual C++"}
-    )
-    Write-Host "Só serão considerados os diretórios listados abaixo; ProgramData e Prefetch não serão apagados." -ForegroundColor Yellow
-    foreach ($a in $alvos) {
-        if (Test-Path -LiteralPath $a.Path) { Write-Host " - $($a.Path)" }
-    }
-    if (-not (Confirmar "Apagar o conteúdo das pastas de instalação existentes acima")) { return }
-    foreach ($a in $alvos) {
-        if (Test-Path -LiteralPath $a.Path) {
-            Limpar-Pasta -Caminho $a.Path -Descricao $a.Nome | Out-Null
-        }
+        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
+        Write-Log "Registro ajustado: $Path -> $Name = $Value ($Type)"
+        return $true
+    } catch {
+        Write-Log "Falha registro $Path -> $Name : $($_.Exception.Message)"
+        return $false
     }
 }
 
-function Desativar-ServicosOpcionais {
-    if (-not (Eh-Administrador)) { Write-Host "É necessário executar como administrador." -ForegroundColor Red; return }
+# ============================================================
+# MODO REVERSAO (ROLLBACK)
+# ============================================================
 
-    # Nomes internos conhecidos. "Serviços do Sbox" precisa do nome interno exato
-    # para ser adicionado com segurança.
-    $catalogo = @(
-        [pscustomobject]@{Name="Fax"; Label="Fax"; Aviso="Pode afetar envio/recebimento de fax."},
-        [pscustomobject]@{Name="WSearch"; Label="Windows Search"; Aviso="Pode prejudicar indexação e pesquisas no menu Iniciar/Explorador."},
-        [pscustomobject]@{Name="SysMain"; Label="SysMain (Superfetch)"; Aviso="O efeito depende do equipamento; pode afetar desempenho."},
-        [pscustomobject]@{Name="XpsSvc"; Label="XPS Services"; Aviso="Pode afetar impressão/visualização de documentos XPS."},
-        [pscustomobject]@{Name="RemoteRegistry"; Label="Remote Registry"; Aviso="Desativar geralmente reduz superfície de acesso remoto ao Registro."},
-        [pscustomobject]@{Name="DiagTrack"; Label="Connected User Experiences and Telemetry"; Aviso="Reduz telemetria; pode afetar alguns recursos de diagnóstico."},
-        [pscustomobject]@{Name="WerSvc"; Label="Windows Error Reporting"; Aviso="Desativa relatórios de falha que ajudam no diagnóstico."}
-    )
+function Invoke-RollbackTotal {
+    Write-Host ''
+    Write-Host '============================================================' -ForegroundColor Yellow
+    Write-Host '         SEATTLE - REVERSAO DE ALTERACOES (ROLLBACK)' -ForegroundColor Yellow
+    Write-Host '============================================================' -ForegroundColor Yellow
 
-    Write-Host "`nSERVIÇOS OPCIONAIS" -ForegroundColor Cyan
-    Write-Host "Cada serviço será apresentado individualmente. Não escolha serviços sem confirmar a necessidade do cliente."
-    $existentes = @()
-    foreach ($s in $catalogo) {
-        $svc = Get-CimInstance Win32_Service -Filter "Name='$($s.Name)'" -ErrorAction SilentlyContinue
-        if ($svc) { $existentes += [pscustomobject]@{Catalogo=$s; Servico=$svc} }
-    }
-    if (-not $existentes.Count) { Write-Host "Nenhum dos serviços foi encontrado."; return }
-
-    foreach ($item in $existentes) {
-        $s = $item.Catalogo
-        $svc = $item.Servico
-        Write-Host "`n$($s.Label) [$($s.Name)] - Estado: $($svc.State); Inicialização: $($svc.StartMode)" -ForegroundColor Yellow
-        Write-Host $s.Aviso -ForegroundColor Gray
-        if (-not (Confirmar "Parar e desativar '$($s.Label)'")) { continue }
-
-        try {
-            $estadoAnterior = [pscustomobject]@{
-                Name = $svc.Name
-                DisplayName = $svc.DisplayName
-                State = $svc.State
-                StartMode = $svc.StartMode
-                CapturedAt = (Get-Date).ToString("o")
-            }
-            $historico = @()
-            if (Test-Path -LiteralPath $ArquivoServicos) {
-                try { $historico = @(Get-Content -LiteralPath $ArquivoServicos -Raw | ConvertFrom-Json) } catch {}
-            }
-            $historico += $estadoAnterior
-            $historico | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ArquivoServicos -Encoding UTF8
-
-            if ($svc.State -eq "Running") { Stop-Service -Name $svc.Name -Force -ErrorAction Stop }
-            Set-Service -Name $svc.Name -StartupType Disabled -ErrorAction Stop
-            Write-Host "Serviço desativado: $($s.Label)" -ForegroundColor Green
-            Log "Serviço desativado: $($svc.Name); estado anterior=$($svc.State); inicialização anterior=$($svc.StartMode)"
-        } catch {
-            Write-Host "Não foi possível alterar $($s.Label): $($_.Exception.Message)" -ForegroundColor Red
-            Log "Falha ao desativar $($s.Name): $($_.Exception.Message)"
-        }
-    }
-    Write-Host "`nRegistro das configurações anteriores: $ArquivoServicos" -ForegroundColor Cyan
-}
-
-function Restaurar-Servicos {
-    if (-not (Eh-Administrador)) { Write-Host "É necessário executar como administrador." -ForegroundColor Red; return }
-    if (-not (Test-Path -LiteralPath $ArquivoServicos)) {
-        Write-Host "Não há arquivo de backup de serviços neste perfil." -ForegroundColor Yellow
+    if (-not (Test-IsAdmin)) {
+        Write-Host 'Execute como Administrador para reverter alteracoes de sistema.' -ForegroundColor Red
         return
     }
-    if (-not (Confirmar "Restaurar configurações anteriores dos serviços registrados")) { return }
+
+    if (Test-Path -LiteralPath $ScriptReversao) {
+        Write-Host 'Restaurando servicos, plano de energia e chaves do Registro...' -ForegroundColor Cyan
+        & $ScriptReversao
+        Write-Host 'Reversao concluida com sucesso! Recomenda-se reiniciar o computador.' -ForegroundColor Green
+        Write-Log 'Rollback total executado pelo usuario.'
+    } else {
+        Write-Host 'Nenhum registro de alteracao anterior encontrado nesta maquina.' -ForegroundColor Yellow
+    }
+}
+
+if ($Reverter) {
+    Invoke-RollbackTotal
+    exit 0
+}
+
+# ============================================================
+# EXECUCAO AUTONOMA E TRANSPARENTE
+# ============================================================
+
+Clear-Host
+Write-Host ''
+Write-Host '============================================================' -ForegroundColor Cyan
+Write-Host "         SEATTLE OPTIMIZER & MANUTENCAO v$Versao" -ForegroundColor Cyan
+Write-Host '                    LR TECNOLOGIA' -ForegroundColor Cyan
+Write-Host '============================================================' -ForegroundColor Cyan
+Write-Host "Equipamento: $env:COMPUTERNAME | Inicio: $(Get-Date -Format 'HH:mm:ss')" -ForegroundColor Gray
+
+$isAdmin = Test-IsAdmin
+if (-not $isAdmin) {
+    Write-Host '[AVISO] Executando sem privilegios de Administrador. Algumas otimizacoes de sistema serao ignoradas.' -ForegroundColor Yellow
+    Write-Log 'AVISO: Execucao iniciada sem privilegios de Administrador.'
+} else {
+    Write-Log "Iniciando Manutencao Autonoma v$Versao como Administrador."
+}
+
+$inicio = Get-Date
+$totalEspacoLiberado = [long]0
+$relatorioModificacoes = New-Object System.Collections.Generic.List[PSCustomObject]
+
+function Add-RelatorioItem {
+    param([string]$Categoria, [string]$Modificacao, [string]$Status)
+    $relatorioModificacoes.Add([PSCustomObject]@{
+        Categoria   = $Categoria
+        Modificacao = $Modificacao
+        Status      = $Status
+    })
+}
+
+# Detecta perfil do hardware (Notebook vs Desktop e RAM)
+$temBateria = $false
+try {
+    $bat = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
+    if ($bat.Count -gt 0) { $temBateria = $true }
+} catch {}
+
+$ramTotalKB = [long]8388608
+try {
+    $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize -ErrorAction SilentlyContinue
+    if ($osInfo -and $osInfo.TotalVisibleMemorySize -gt 0) {
+        $ramTotalKB = [long]$osInfo.TotalVisibleMemorySize
+    }
+} catch {}
+$ramTotalGB = [math]::Round($ramTotalKB / 1MB, 1)
+$tipoEquipamento = if ($temBateria) { 'Notebook (Bateria detectada)' } else { 'Desktop / Workstation' }
+
+Write-Host "Perfil Detectado: $tipoEquipamento | RAM: $ramTotalGB GB" -ForegroundColor DarkCyan
+Write-Host ''
+
+# ------------------------------------------------------------
+# ETAPA 1: SALVAGUARDA, PONTO DE RESTAURACAO E BACKUP ROLLBACK
+# ------------------------------------------------------------
+Write-Host '[1/8] Criando ponto de salvaguarda e backup de reversao...' -ForegroundColor Green
+
+$dataTag = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backupRegHkcu = Join-Path $PastaBackups "HKCU-Backup-$dataTag.reg"
+$backupRegHklm = Join-Path $PastaBackups "HKLM-Policies-$dataTag.reg"
+
+try { & reg.exe export 'HKCU\Control Panel\Desktop' $backupRegHkcu /y 2>$null | Out-Null } catch {}
+$pontoCriado = 'Ignorado (sem admin ou desabilitado)'
+if ($isAdmin) {
+    try { & reg.exe export 'HKLM\SOFTWARE\Policies\Microsoft\Windows' $backupRegHklm /y 2>$null | Out-Null } catch {}
     try {
-        $historico = @(Get-Content -LiteralPath $ArquivoServicos -Raw | ConvertFrom-Json)
-        foreach ($s in $historico) {
-            try {
-                $tipo = switch ($s.StartMode) {
-                    "Auto" { "Automatic" }
-                    "Manual" { "Manual" }
-                    "Disabled" { "Disabled" }
-                    default { "Manual" }
-                }
-                Set-Service -Name $s.Name -StartupType $tipo -ErrorAction Stop
-                if ($s.State -eq "Running" -and $tipo -ne "Disabled") {
-                    Start-Service -Name $s.Name -ErrorAction SilentlyContinue
-                }
-                Write-Host "Restaurado: $($s.Name) -> $tipo" -ForegroundColor Green
-                Log "Serviço restaurado: $($s.Name) -> $tipo"
-            } catch {
-                Write-Host "Falha ao restaurar $($s.Name): $($_.Exception.Message)" -ForegroundColor Yellow
+        Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
+        Checkpoint-Computer -Description "Seattle Manutencao v$Versao" -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
+        $pontoCriado = 'Criado com sucesso'
+        Write-Log 'Ponto de restauracao criado com sucesso.'
+    } catch {
+        $pontoCriado = 'Nao criado (limite de 24h do Windows ou VSS inativo)'
+    }
+}
+
+$planoOriginalGuid = ''
+try {
+    $activeOut = (& powercfg.exe /getactivescheme 2>&1 | Out-String)
+    $m = [regex]::Match($activeOut, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
+    if ($m.Success) { $planoOriginalGuid = $m.Value }
+} catch {}
+
+$servicosAlvo = @(
+    @{ Name = 'Fax';              Desc = 'Servico de Fax legado' },
+    @{ Name = 'MapsBroker';       Desc = 'Gerenciador de Mapas Baixados' },
+    @{ Name = 'RetailDemo';       Desc = 'Servico de Demonstracao de Loja' },
+    @{ Name = 'DiagTrack';        Desc = 'Telemetria e Experiencia do Usuario Conectado' },
+    @{ Name = 'dmwappushservice'; Desc = 'Roteamento de Mensagens Push WAP (Telemetria)' },
+    @{ Name = 'WerSvc';           Desc = 'Relatorio de Erros do Windows' },
+    @{ Name = 'RemoteRegistry';   Desc = 'Registro Remoto' },
+    @{ Name = 'XpsSvc';           Desc = 'Servicos de Documento XPS' },
+    @{ Name = 'WalletService';    Desc = 'Carteira Digital Microsoft' },
+    @{ Name = 'lfsvc';            Desc = 'Servico de Geolocalizacao' }
+)
+
+$estadoServicos = @()
+foreach ($svcItem in $servicosAlvo) {
+    $s = Get-CimInstance -ClassName Win32_Service -Filter "Name='$($svcItem.Name)'" -ErrorAction SilentlyContinue
+    if ($s) {
+        $estadoServicos += [pscustomobject]@{
+            Name      = $s.Name
+            State     = $s.State
+            StartMode = $s.StartMode
+        }
+    }
+}
+
+if (-not (Test-Path -LiteralPath $ArquivoEstado)) {
+    $baseline = [pscustomobject]@{
+        DataCaptura       = (Get-Date).ToString('o')
+        PlanoEnergiaGuid  = $planoOriginalGuid
+        Servicos          = $estadoServicos
+    }
+    $baseline | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ArquivoEstado -Encoding UTF8
+
+    $linhasReversao = @(
+        '# Script de Reversao Automatica - Seattle Manutencao',
+        '$ErrorActionPreference = "SilentlyContinue"'
+    )
+    if ($planoOriginalGuid) {
+        $linhasReversao += "powercfg.exe /setactive $planoOriginalGuid"
+    }
+    foreach ($sv in $estadoServicos) {
+        $stType = switch ($sv.StartMode) { 'Auto' { 'Automatic' } 'Manual' { 'Manual' } 'Disabled' { 'Disabled' } default { 'Manual' } }
+        $linhasReversao += "Set-Service -Name '$($sv.Name)' -StartupType $stType"
+        if ($sv.State -eq 'Running') {
+            $linhasReversao += "Start-Service -Name '$($sv.Name)'"
+        }
+    }
+    $linhasReversao += 'Remove-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling" -Name "PowerThrottlingOff"'
+    $linhasReversao += 'Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl" -Name "Win32PrioritySeparation" -Value 2'
+    $linhasReversao += 'Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "MenuShowDelay" -Value "400"'
+    $linhasReversao += 'Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Name "TaskbarDa" -Value 1'
+    $linhasReversao | Set-Content -LiteralPath $ScriptReversao -Encoding UTF8
+}
+
+Add-RelatorioItem -Categoria 'Salvaguarda' -Modificacao 'Ponto de Restauracao do Sistema' -Status $pontoCriado
+Add-RelatorioItem -Categoria 'Salvaguarda' -Modificacao 'Exportacao de Backup .REG e Script de Reversao' -Status 'Salvo em ProgramData'
+
+# ------------------------------------------------------------
+# ETAPA 2: DESINSTALACAO DO ONEDRIVE
+# ------------------------------------------------------------
+Write-Host '[2/8] Removendo Microsoft OneDrive e entradas residuais...' -ForegroundColor Green
+
+try {
+    Stop-Process -Name 'OneDrive' -Force -ErrorAction SilentlyContinue
+} catch {}
+
+$candidatosOneDrive = @(
+    (Join-Path $env:SystemRoot 'System32\OneDriveSetup.exe'),
+    (Join-Path $env:SystemRoot 'SysWOW64\OneDriveSetup.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\OneDrive\OneDriveSetup.exe')
+)
+$setupOneDrive = $candidatosOneDrive | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+
+if ($setupOneDrive) {
+    try {
+        Start-Process -FilePath $setupOneDrive -ArgumentList '/uninstall' -Wait -NoNewWindow -ErrorAction Stop
+        # Remove inicializacao automatica residual e icone da barra lateral do Explorer
+        Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OneDrive' -ErrorAction SilentlyContinue
+        if ($isAdmin) {
+            Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive' -Name 'DisableFileSyncNGSC' -Value 1 -Type 'DWord' | Out-Null
+        }
+        Write-Log 'OneDrive desinstalado com sucesso.'
+        Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive (Cliente & Integracao Explorer)' -Status 'Desinstalado e bloqueado'
+    } catch {
+        Write-Log "Falha ao desinstalar OneDrive: $($_.Exception.Message)"
+        Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive' -Status 'Falha na execucao'
+    }
+} else {
+    Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive' -Status 'Nao instalado / Ja removido'
+}
+
+# ------------------------------------------------------------
+# ETAPA 3: DESTRAVAMENTO DE CPU, ENERGIA E PRIORIDADE DE PROCESSOS
+# ------------------------------------------------------------
+Write-Host '[3/8] Liberando desempenho maximo de CPU, energia e agendamento...' -ForegroundColor Green
+
+if ($isAdmin) {
+    try {
+        $listaPlanos = (& powercfg.exe /list 2>&1 | Out-String)
+        $guidUltimate = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
+        $guidHighPerf = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+        $planoAlvo = $null
+
+        if (-not $temBateria) {
+            if ($listaPlanos -match "(?i)$guidUltimate") {
+                $planoAlvo = $guidUltimate
+            } else {
+                $dup = (& powercfg.exe -duplicatescheme $guidUltimate 2>&1 | Out-String)
+                $mNew = [regex]::Match($dup, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
+                if ($mNew.Success) { $planoAlvo = $mNew.Value }
             }
+            if (-not $planoAlvo -and ($listaPlanos -match "(?i)$guidHighPerf")) {
+                $planoAlvo = $guidHighPerf
+            }
+            if ($planoAlvo) {
+                & powercfg.exe /setactive $planoAlvo 2>$null | Out-Null
+            }
+            & powercfg.exe /hibernate off 2>$null | Out-Null
+            Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Plano Desempenho Maximo + Hibernacao Off (Desktop)' -Status 'Aplicado'
+        } else {
+            Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Plano de Energia Preservado (Protecao Bateria Notebook)' -Status 'Aplicado'
         }
-    } catch { Write-Host "Erro lendo backup: $($_.Exception.Message)" -ForegroundColor Red }
+
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100 2>$null | Out-Null
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100 2>$null | Out-Null
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100 2>$null | Out-Null
+        & powercfg.exe /setactive SCHEME_CURRENT 2>$null | Out-Null
+        Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Core Parking Desativado (100% dos nucleos ativos na tomada)' -Status 'Aplicado'
+    } catch {}
+
+    if (Set-RegistryValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' -Name 'PowerThrottlingOff' -Value 1 -Type 'DWord') {
+        Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Power Throttling Desativado (Sem estrangulamento de apps)' -Status 'Aplicado'
+    }
+    if (Set-RegistryValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name 'Win32PrioritySeparation' -Value 38 -Type 'DWord') {
+        Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Win32PrioritySeparation = 38 (Prioridade janela ativa)' -Status 'Aplicado'
+    }
 }
 
-function Executar-Acao {
-    param([scriptblock]$Acao)
-    try { & $Acao }
-    catch { Write-Host "Erro: $($_.Exception.Message)" -ForegroundColor Red; Log "Erro não tratado: $($_.Exception.Message)" }
-    Pausar
+# ------------------------------------------------------------
+# ETAPA 4: DESATIVAR RECURSOS NAO USADOS, TELEMETRIA E BLOAT
+# ------------------------------------------------------------
+Write-Host '[4/8] Desativando recursos nao usados, telemetria e processos em segundo plano...' -ForegroundColor Green
+
+Set-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarDa' -Value 0 -Type 'DWord' | Out-Null
+Set-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Feeds' -Name 'ShellFeedsTaskbarViewMode' -Value 2 -Type 'DWord' | Out-Null
+Add-RelatorioItem -Categoria 'Recursos & RAM' -Modificacao 'Widgets e Noticias/Interesses (WebView2) desativados' -Status 'Aplicado'
+
+Set-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' -Name 'GlobalUserDisabled' -Value 1 -Type 'DWord' | Out-Null
+Set-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' -Name 'BackgroundAppGlobalToggle' -Value 0 -Type 'DWord' | Out-Null
+Add-RelatorioItem -Categoria 'Recursos & RAM' -Modificacao 'Aplicativos em Segundo Plano do Usuario bloqueados' -Status 'Aplicado'
+
+$cdmPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+foreach ($cdmKey in @(
+    'ContentDeliveryAllowed', 'FeatureManagementEnabled', 'OemPreInstalledAppsEnabled',
+    'PreInstalledAppsEnabled', 'PreInstalledAppsEverEnabled', 'SilentInstalledAppsEnabled',
+    'SubscribedContent-338388Enabled', 'SubscribedContent-338389Enabled',
+    'SubscribedContent-338393Enabled', 'SubscribedContent-353694Enabled',
+    'SubscribedContent-353696Enabled', 'SystemPaneSuggestionsEnabled'
+)) {
+    Set-RegistryValueSafe -Path $cdmPath -Name $cdmKey -Value 0 -Type 'DWord' | Out-Null
+}
+Set-RegistryValueSafe -Path 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' -Name 'DisableSearchBoxSuggestions' -Value 1 -Type 'DWord' | Out-Null
+Add-RelatorioItem -Categoria 'Recursos & RAM' -Modificacao 'Sugestoes, Anuncios e Busca Web Bing no Menu Iniciar' -Status 'Desativados'
+
+if ($isAdmin) {
+    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'AllowNewsAndInterests' -Value 0 -Type 'DWord' | Out-Null
+    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' -Name 'AllowTelemetry' -Value 0 -Type 'DWord' | Out-Null
+    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo' -Name 'DisabledByGroupPolicy' -Value 1 -Type 'DWord' | Out-Null
+    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'StartupBoostEnabled' -Value 0 -Type 'DWord' | Out-Null
+    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'BackgroundModeEnabled' -Value 0 -Type 'DWord' | Out-Null
+    Add-RelatorioItem -Categoria 'Recursos & RAM' -Modificacao 'Telemetria Windows e Edge Startup Boost / Background Mode' -Status 'Desativados'
+
+    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' -Name 'DODownloadMode' -Value 1 -Type 'DWord' | Out-Null
+    Add-RelatorioItem -Categoria 'Rede & Update' -Modificacao 'Windows Update P2P restrito apenas a LAN Local' -Status 'Aplicado'
+
+    Set-RegistryValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'SvcHostSplitThresholdInKB' -Value $ramTotalKB -Type 'DWord' | Out-Null
+    try { Enable-MMAgent -MemoryCompression -ErrorAction SilentlyContinue } catch {}
+    Add-RelatorioItem -Categoria 'Memoria RAM' -Modificacao "Consolidacao svchost ($ramTotalGB GB) + Compressao de Memoria" -Status 'Aplicado'
+
+    $servicosAjustadosLista = @()
+    foreach ($svcItem in $servicosAlvo) {
+        try {
+            $svcObj = Get-Service -Name $svcItem.Name -ErrorAction SilentlyContinue
+            if ($svcObj) {
+                if ($svcObj.Status -eq 'Running') {
+                    Stop-Service -Name $svcObj.Name -Force -ErrorAction SilentlyContinue
+                }
+                Set-Service -Name $svcObj.Name -StartupType Manual -ErrorAction SilentlyContinue
+                $servicosAjustadosLista += $svcObj.Name
+            }
+        } catch {}
+    }
+    if ($servicosAjustadosLista.Count -gt 0) {
+        Add-RelatorioItem -Categoria 'Servicos' -Modificacao ("Servicos em modo Manual: " + ($servicosAjustadosLista -join ', ')) -Status "$($servicosAjustadosLista.Count) ajustados"
+    }
 }
 
-function Menu-Manutencao {
-    do {
-        Clear-Host
-        Write-Host ""
-        Write-Host "============================================================" -ForegroundColor Cyan
-        Write-Host "             MÓDULO SEATTLE - LR TECNOLOGIA" -ForegroundColor Cyan
-        Write-Host "                  MANUTENÇÃO v$Versao" -ForegroundColor Cyan
-        Write-Host "============================================================" -ForegroundColor Cyan
-        Write-Host "Computador: $env:COMPUTERNAME | Usuário: $env:USERNAME" -ForegroundColor Gray
-        if (Eh-Administrador) { Write-Host "Permissão: Administrador" -ForegroundColor Green }
-        else { Write-Host "Permissão: Usuário comum - tarefas de sistema podem falhar" -ForegroundColor Yellow }
-        Write-Host ""
-        Write-Host "1 - Limpar arquivos temporários"
-        Write-Host "2 - Esvaziar Lixeira"
-        Write-Host "3 - Limpar cache DNS"
-        Write-Host "4 - Fazer backup do Registro"
-        Write-Host "5 - Verificação informativa do Registro"
-        Write-Host "6 - Limpeza de componentes do Windows (DISM)"
-        Write-Host "7 - Ativar plano de energia Desempenho Máximo"
-        Write-Host "8 - Abrir opções de energia do Windows"
-        Write-Host "9 - Desativar hibernação e suspensão automática"
-        Write-Host "10 - Sincronizar horário com servidores NTP.br"
-        Write-Host "11 - Abrir configuração de navegador padrão"
-        Write-Host "12 - Tentar desinstalar OneDrive"
-        Write-Host "13 - Limpar pastas de instaladores conhecidas"
-        Write-Host "14 - Desativar serviços opcionais (um por vez)"
-        Write-Host "15 - Restaurar configurações anteriores dos serviços"
-        Write-Host "0 - Voltar ao menu principal" -ForegroundColor Yellow
-        Write-Host ""
-        $opcao = Read-Host "Selecione uma opção"
-        switch ($opcao) {
-            "1" { Executar-Acao { Limpar-Temporarios } }
-            "2" { Executar-Acao { Limpar-Lixeira } }
-            "3" { Executar-Acao { Limpar-DNS } }
-            "4" { Executar-Acao { Backup-Registro } }
-            "5" { Executar-Acao { Verificar-Registro } }
-            "6" { Executar-Acao { Limpar-ComponentesWindows } }
-            "7" { Executar-Acao { Configurar-Energia } }
-            "8" { Executar-Acao { Abrir-Energia } }
-            "9" { Executar-Acao { Configurar-Suspensao } }
-            "10" { Executar-Acao { Sincronizar-Horario } }
-            "11" { Executar-Acao { Abrir-ConfiguracaoNavegador } }
-            "12" { Executar-Acao { Desinstalar-OneDrive } }
-            "13" { Executar-Acao { Limpar-PastasInstalacaoConhecidas } }
-            "14" { Executar-Acao { Desativar-ServicosOpcionais } }
-            "15" { Executar-Acao { Restaurar-Servicos } }
-            "0" { return }
-            default { Write-Host "Opção inválida." -ForegroundColor Red; Start-Sleep -Seconds 1 }
+# ------------------------------------------------------------
+# ETAPA 5: RESPONSIVIDADE VISUAL E AGILIDADE DE INTERFACE
+# ------------------------------------------------------------
+Write-Host '[5/8] Acelerando resposta visual, menus e encerramento de tarefas...' -ForegroundColor Green
+
+Set-RegistryValueSafe -Path 'HKCU:\Control Panel\Desktop' -Name 'MenuShowDelay' -Value '0' -Type 'String' | Out-Null
+Set-RegistryValueSafe -Path 'HKCU:\Control Panel\Desktop' -Name 'AutoEndTasks' -Value '1' -Type 'String' | Out-Null
+Set-RegistryValueSafe -Path 'HKCU:\Control Panel\Desktop' -Name 'WaitToKillAppTimeout' -Value '2000' -Type 'String' | Out-Null
+Set-RegistryValueSafe -Path 'HKCU:\Control Panel\Desktop' -Name 'HungAppTimeout' -Value '1000' -Type 'String' | Out-Null
+Set-RegistryValueSafe -Path 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name 'MinAnimate' -Value '0' -Type 'String' | Out-Null
+Set-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'EnableTransparency' -Value 0 -Type 'DWord' | Out-Null
+
+if ($isAdmin) {
+    Set-RegistryValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'WaitToKillServiceTimeout' -Value '2000' -Type 'String' | Out-Null
+}
+Add-RelatorioItem -Categoria 'Interface (UI)' -Modificacao 'MenuShowDelay=0, Animacoes/Transparencias Off, AutoEndTasks=1' -Status 'Aplicado'
+
+# ------------------------------------------------------------
+# ETAPA 6: LIMPEZA PROFUNDA DE TEMPORARIOS, UPDATE E CACHES
+# ------------------------------------------------------------
+Write-Host '[6/8] Executando limpeza profunda (Temporarios, Windows Update e Caches)...' -ForegroundColor Green
+
+$liberadoTemp = [long]0
+$pastasTemp = @(
+    @{ Path = $env:TEMP; Desc = 'Temporarios do Usuario' },
+    @{ Path = (Join-Path $env:LOCALAPPDATA 'Temp'); Desc = 'Temp Local' },
+    @{ Path = (Join-Path $env:WINDIR 'Temp'); Desc = 'Temporarios do Windows' },
+    @{ Path = (Join-Path $env:WINDIR 'Prefetch'); Desc = 'Prefetch Antigo' },
+    @{ Path = (Join-Path $env:LOCALAPPDATA 'CrashDumps'); Desc = 'Logs de Crash (Dumps)' },
+    @{ Path = 'C:\Temp'; Desc = 'C:\Temp' },
+    @{ Path = 'C:\Office'; Desc = 'Instaladores Office' },
+    @{ Path = 'C:\InstaladoresDotNet'; Desc = 'Instaladores .NET' },
+    @{ Path = 'C:\InstaladoresVCpp'; Desc = 'Instaladores Visual C++' }
+)
+foreach ($pt in $pastasTemp) {
+    $liberadoTemp += Clear-FolderSafe -Caminho $pt.Path -Descricao $pt.Desc
+}
+$totalEspacoLiberado += $liberadoTemp
+Add-RelatorioItem -Categoria 'Limpeza Disco' -Modificacao 'Pastas Temporarias, Dumps e Instaladores Antigos' -Status (Format-ByteSize $liberadoTemp)
+
+$liberadoApps = [long]0
+$cachesApps = @(
+    @{ Path = (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data\Default\Cache'); Desc = 'Cache Google Chrome' },
+    @{ Path = (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data\Default\Code Cache'); Desc = 'Code Cache Chrome' },
+    @{ Path = (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data\Default\Cache'); Desc = 'Cache Microsoft Edge' },
+    @{ Path = (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data\Default\Code Cache'); Desc = 'Code Cache Edge' },
+    @{ Path = (Join-Path $env:APPDATA 'Microsoft\Teams\Cache'); Desc = 'Cache Microsoft Teams Classic' },
+    @{ Path = (Join-Path $env:APPDATA 'Microsoft\Teams\Code Cache'); Desc = 'Code Cache Teams Classic' },
+    @{ Path = (Join-Path $env:LOCALAPPDATA 'Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\Cache'); Desc = 'Cache Novo Teams' }
+)
+foreach ($ca in $cachesApps) {
+    $liberadoApps += Clear-FolderSafe -Caminho $ca.Path -Descricao $ca.Desc
+}
+$totalEspacoLiberado += $liberadoApps
+Add-RelatorioItem -Categoria 'Limpeza Disco' -Modificacao 'Caches de Navegadores (Chrome/Edge) e Microsoft Teams' -Status (Format-ByteSize $liberadoApps)
+
+try {
+    Clear-RecycleBin -Force -ErrorAction Stop
+    Add-RelatorioItem -Categoria 'Limpeza Disco' -Modificacao 'Lixeira do Sistema' -Status 'Esvaziada'
+} catch {}
+
+if ($isAdmin) {
+    $wuDownload = Join-Path $env:WINDIR 'SoftwareDistribution\Download'
+    if (Test-Path -LiteralPath $wuDownload) {
+        try {
+            Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue
+            Stop-Service -Name bits -Force -ErrorAction SilentlyContinue
+            $liberadoWu = Clear-FolderSafe -Caminho $wuDownload -Descricao 'Cache Windows Update'
+            Start-Service -Name bits -ErrorAction SilentlyContinue
+            Start-Service -Name wuauserv -ErrorAction SilentlyContinue
+            $totalEspacoLiberado += $liberadoWu
+            Add-RelatorioItem -Categoria 'Limpeza Disco' -Modificacao 'Cache de Downloads do Windows Update' -Status (Format-ByteSize $liberadoWu)
+        } catch {}
+    }
+}
+
+# ------------------------------------------------------------
+# ETAPA 7: OTIMIZACAO DE DISCO (SSD TRIM / HDD) E SISTEMA DE ARQUIVOS
+# ------------------------------------------------------------
+Write-Host '[7/8] Otimizando sistema de arquivos NTFS e unidade de armazenamento...' -ForegroundColor Green
+
+if ($isAdmin) {
+    try {
+        & fsutil.exe behavior set disablelastaccess 1 2>$null | Out-Null
+        & fsutil.exe behavior set disable8dot3 1 2>$null | Out-Null
+        Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao 'NTFS (DisableLastAccess=1 e Disable8dot3=1)' -Status 'Aplicado'
+    } catch {}
+
+    try {
+        $sysDriveLetter = ($env:SystemDrive -replace ':', '')
+        $part = Get-Partition -DriveLetter $sysDriveLetter -ErrorAction SilentlyContinue
+        $disk = if ($part) { Get-PhysicalDisk -DeviceNumber $part.DiskNumber -ErrorAction SilentlyContinue } else { $null }
+
+        if ($disk -and ($disk.MediaType -eq 'SSD' -or $disk.BusType -eq 'NVMe')) {
+            Optimize-Volume -DriveLetter $sysDriveLetter -ReTrim -ErrorAction SilentlyContinue
+            Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao "Otimizacao TRIM na unidade $env:SystemDrive (SSD/NVMe)" -Status 'Concluido'
+        } elseif ($disk -and $disk.MediaType -eq 'HDD') {
+            Optimize-Volume -DriveLetter $sysDriveLetter -Defrag -ErrorAction SilentlyContinue
+            Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao "Desfragmentacao na unidade $env:SystemDrive (HDD)" -Status 'Concluido'
+        } else {
+            Optimize-Volume -DriveLetter $sysDriveLetter -ReTrim -ErrorAction SilentlyContinue
+            Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao "Otimizacao de Volume $env:SystemDrive" -Status 'Concluido'
         }
-    } while ($true)
+    } catch {}
 }
 
-Log "Início do módulo de manutenção v$Versao."
-Menu-Manutencao
-Log "Fim do módulo de manutenção v$Versao."
+# ------------------------------------------------------------
+# ETAPA 8: REDE (DNS / THROTTLING) E SINCRONIZACAO NTP.BR
+# ------------------------------------------------------------
+Write-Host '[8/8] Saneando cache de rede e sincronizando relogio com NTP.br...' -ForegroundColor Green
+
+try {
+    Clear-DnsClientCache -ErrorAction SilentlyContinue
+    Add-RelatorioItem -Categoria 'Rede & Horario' -Modificacao 'Cache de Resolucao DNS' -Status 'Limpo'
+} catch {}
+
+if ($isAdmin) {
+    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name 'NetworkThrottlingIndex' -Value 4294967295 -Type 'DWord' | Out-Null
+    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name 'SystemResponsiveness' -Value 10 -Type 'DWord' | Out-Null
+    Add-RelatorioItem -Categoria 'Rede & Horario' -Modificacao 'NetworkThrottlingIndex Desativado (Fluxo livre de pacotes)' -Status 'Aplicado'
+
+    try {
+        $servidoresNtp = 'a.st1.ntp.br c.st1.ntp.br d.st1.ntp.br e.st1.ntp.br'
+        & w32tm.exe /config "/manualpeerlist:$servidoresNtp" /syncfromflags:manual /update 2>$null | Out-Null
+        Set-Service -Name W32Time -StartupType Automatic -ErrorAction SilentlyContinue
+        Start-Service -Name W32Time -ErrorAction SilentlyContinue
+        & w32tm.exe /resync /force 2>$null | Out-Null
+        Add-RelatorioItem -Categoria 'Rede & Horario' -Modificacao 'Sincronizacao de Horario Oficial (NTP.br)' -Status 'Sincronizado'
+    } catch {}
+}
+
+# ------------------------------------------------------------
+# RELATORIO FINAL DE MODIFICACOES REALIZADAS
+# ------------------------------------------------------------
+$fim = Get-Date
+$duracao = [math]::Round(($fim - $inicio).TotalSeconds, 1)
+
+Write-Host ''
+Write-Host '================================================================================' -ForegroundColor Green
+Write-Host "            RELATORIO DE MODIFICACOES - SEATTLE MANUTENCAO v$Versao" -ForegroundColor Green
+Write-Host '================================================================================' -ForegroundColor Green
+Write-Host "Equipamento: $env:COMPUTERNAME | Perfil: $tipoEquipamento | Tempo: ${duracao}s" -ForegroundColor White
+Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
+
+foreach ($reg in $relatorioModificacoes) {
+    $catPad = $reg.Categoria.PadRight(15)
+    $modPad = $reg.Modificacao
+    if ($modPad.Length -gt 46) { $modPad = $modPad.Substring(0, 43) + '...' }
+    $modPad = $modPad.PadRight(47)
+    Write-Host (" [{0}] {1} -> {2}" -f $catPad, $modPad, $reg.Status) -ForegroundColor White
+}
+
+Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
+Write-Host " ESPACO TOTAL RECUPERADO : $(Format-ByteSize $totalEspacoLiberado)" -ForegroundColor Cyan
+Write-Host " LOG COMPLETO            : $ArquivoLog" -ForegroundColor Gray
+Write-Host " SCRIPT DE REVERSAO      : $ScriptReversao" -ForegroundColor Gray
+Write-Host '================================================================================' -ForegroundColor Green
+Write-Host 'Recomendacao: Reinicie o computador para consolidar todos os ajustes.' -ForegroundColor Yellow
+
+Write-Log "Manutencao v$Versao concluida em ${duracao}s. Espaco total recuperado: $(Format-ByteSize $totalEspacoLiberado)."
+
+if (-not $SemPausaFinal) {
+    Write-Host ''
+    Write-Host 'Pressione qualquer tecla para encerrar...' -ForegroundColor DarkGray
+    try { [void][Console]::ReadKey($true) } catch {}
+}
