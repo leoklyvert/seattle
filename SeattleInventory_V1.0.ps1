@@ -15,7 +15,6 @@ param(
 
 $ErrorActionPreference = 'Continue'$ProgressPreference = 'SilentlyContinue'
 
-# Garante TLS 1.2+ para chamadas HTTPS (Windows 10 / PS 5.1)
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
@@ -56,13 +55,11 @@ function Format-CimDate {
 
     $str = [string]$DateValue
 
-    # Formato JSON Microsoft /Date(1796756374502)/
     if ($str -match '/Date\((-?\d+)\)/') {
         $ms = [int64]$Matches[1]$epoch = [datetime]::new(1970, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
         return $epoch.AddMilliseconds($ms).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')
     }
 
-    # Formato DMTF WMI (ex: 20261208185005.000000-180)
     if ($str -match '^\d{14}\.\d{6}[+-]\d{3}$') {
         try {
             return [System.Management.ManagementDateTimeConverter]::ToDateTime($str).ToString('yyyy-MM-dd HH:mm:ss')
@@ -246,7 +243,7 @@ function Get-OfficeInventory {
             IdentificadorProduto = 'Nao identificado'
             Versao               = 'Nao identificada'
             Arquitetura          = 'Nao identificada'
-            Idioma               = 'Nao identificado'
+            Idioma               = 'Nao identificada'
             CanalAtualizacao     = 'Nao identificado'
             TecnologiaInstalacao = 'Nao identificada'
             LocalInstalacao      = $null
@@ -412,29 +409,42 @@ function Get-DiskSmartDiagnostics {
             $writeErrorsUnc = if ($rel -and $null -ne $rel.WriteErrorsUncorrected) { [int64]$rel.WriteErrorsUncorrected } else { 0 }
             $tempC          = if ($rel -and $null -ne $rel.Temperature)            { [int]$rel.Temperature }              else { $null }
             $tempMaxC       = if ($rel -and $null -ne $rel.TemperatureMax)         { [int]$rel.TemperatureMax }           else { $null }
-            $powerOnHours   = if ($rel -and $null -ne$rel.PowerOnHours)           { [int64]$rel.PowerOnHours }           else {$null }
-            $powerCycles    = if ($rel -and $null -ne$rel.StartStopCycleCount)    { [int64]$rel.StartStopCycleCount }    else {$null }
+            $powerOnHours   = if ($rel -and $null -ne $rel.PowerOnHours)           { [int64]$rel.PowerOnHours }           else { $null }
+            $powerCycles    = if ($rel -and $null -ne $rel.StartStopCycleCount)    { [int64]$rel.StartStopCycleCount }    else { $null }
 
-            $healthScore = 100$findings = @()
+            $healthScore = 100
+            $findings = @()
 
-            if ($null -ne$wearPct -and $wearPct -gt 0) {$healthScore = [math]::Max(0, 100 - $wearPct)$findings += "Desgaste de celulas NAND: $wearPct%"
-            } elseif ($null -ne $ssdLifeLeft -and$ssdLifeLeft -gt 0 -and $ssdLifeLeft -le 100) {$healthScore = [int]$ssdLifeLeft$findings += "Vida util restante SMART: $ssdLifeLeft%"
-            }
-
-            if ($reallocated -gt 0) {$healthScore -= [math]::Min(40, $reallocated * 5)$findings += "Setores realocados detectados ($reallocated)"
-            }
-            if ($pending -gt 0) {$healthScore -= [math]::Min(40, $pending * 10)$findings += "Setores pendentes/instaveis ($pending)"
-            }
-            if ($uncorrect -gt 0 -or $readErrorsUnc -gt 0 -or$writeErrorsUnc -gt 0) {
-                $healthScore -= 35$findings += "Erros de leitura/escrita nao corrigidos"
-            }
-            if ($null -ne $tempC -and$tempC -ge 55) {
-                $healthScore -= 10$findings += "Temperatura elevada ($tempC C)"
-            }
-            if ($predictFail -or [string]$disk.HealthStatus -ne 'Healthy') {$healthScore = [math]::Min($healthScore, 20)$findings += "Alerta critico de falha iminente reportado pelo controlador"
+            if ($null -ne $wearPct -and $wearPct -gt 0) {
+                $healthScore = [math]::Max(0, 100 - $wearPct)
+                $findings += "Desgaste de celulas NAND: $wearPct%"
+            } elseif ($null -ne $ssdLifeLeft -and $ssdLifeLeft -gt 0 -and $ssdLifeLeft -le 100) {
+                $healthScore = [int]$ssdLifeLeft
+                $findings += "Vida util restante SMART: $ssdLifeLeft%"
             }
 
-            $healthScore = [math]::Max(0, [math]::Min(100,$healthScore))
+            if ($reallocated -gt 0) {
+                $healthScore -= [math]::Min(40, $reallocated * 5)
+                $findings += "Setores realocados detectados ($reallocated)"
+            }
+            if ($pending -gt 0) {
+                $healthScore -= [math]::Min(40, $pending * 10)
+                $findings += "Setores pendentes/instaveis ($pending)"
+            }
+            if ($uncorrect -gt 0 -or $readErrorsUnc -gt 0 -or $writeErrorsUnc -gt 0) {
+                $healthScore -= 35
+                $findings += "Erros de leitura/escrita nao corrigidos"
+            }
+            if ($null -ne $tempC -and $tempC -ge 55) {
+                $healthScore -= 10
+                $findings += "Temperatura elevada ($tempC C)"
+            }
+            if ($predictFail -or [string]$disk.HealthStatus -ne 'Healthy') {
+                $healthScore = [math]::Min($healthScore, 20)
+                $findings += "Alerta critico de falha iminente reportado pelo controlador"
+            }
+
+            $healthScore = [math]::Max(0, [math]::Min(100, $healthScore))
 
             $diagStatus = if ($healthScore -ge 80 -and [string]$disk.HealthStatus -eq 'Healthy' -and -not $predictFail) {
                 'Saudavel'
@@ -444,7 +454,8 @@ function Get-DiskSmartDiagnostics {
                 'Critico (Risco de Falha)'
             }
 
-            if ($findings.Count -eq 0) {$findings += 'Nenhum erro critico ou degradacao severa detectada nos contadores SMART.'
+            if ($findings.Count -eq 0) {
+                $findings += 'Nenhum erro critico ou degradacao severa detectada nos contadores SMART.'
             }
 
             [PSCustomObject]@{
@@ -589,4 +600,582 @@ function Get-HardwareInventory {
         })
 
     Write-Host '  Sensores termicos e bateria...' -ForegroundColor Gray
-    $temperatures = @(Get-CimInstance -Namespace root\wmi -ClassName MSAcpi_Thermal
+    $temperatures = @(Get-CimInstance -Namespace root\wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            [PSCustomObject]@{
+                TemperaturaC = [math]::Round(($_.CurrentTemperature / 10) - 273.15, 1)
+                Metodo       = 'Zona termica ACPI'
+            }
+        })
+
+    $battery = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | ForEach-Object {
+        [PSCustomObject]@{
+            Nome                 = ConvertTo-SafeText $_.Name
+            Fabricante           = ConvertTo-SafeText $_.Manufacturer
+            NumeroSerie          = ConvertTo-SafeText $_.SerialNumber
+            Status               = $_.Status
+            CargaPercentual      = $_.EstimatedChargeRemaining
+            TempoRestanteMinutos = $_.EstimatedRunTime
+            Quimica              = $_.Chemistry
+        }
+    })
+
+    $batteryDesign = @(Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | ForEach-Object {
+        [PSCustomObject]@{
+            Fabricante            = ConvertTo-SafeText $_.ManufacturerName
+            Nome                  = ConvertTo-SafeText $_.DeviceName
+            CapacidadeOriginalmWh = $_.DesignedCapacity
+            NumeroSerie           = ConvertTo-SafeText $_.SerialNumber
+        }
+    })
+
+    $batteryFull = @(Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | ForEach-Object {
+        [PSCustomObject]@{ CapacidadeAtualmWh = $_.FullChargedCapacity }
+    })
+
+    [PSCustomObject]@{
+        Processadores          = $cpu
+        MemoriaRAM             = $memory
+        PlacasVideo            = $gpu
+        DiscosFisicos          = $disks
+        SaudeDiscos            = $diskHealth
+        Volumes                = $volumes
+        Monitores              = $monitors
+        DispositivosUSB        = $usb
+        SensoresTermicos       = $temperatures
+        Baterias               = $battery
+        DadosCapacidadeBateria = $batteryDesign
+        CapacidadeAtualBateria = $batteryFull
+    }
+}
+
+function Get-SoftwareInventory {
+    Write-Host '  Programas instalados...' -ForegroundColor Gray
+    $programs = @(Get-InstalledSoftware)
+
+    Write-Host '  Microsoft Office...' -ForegroundColor Gray
+    $office = @(Get-OfficeInventory)
+
+    Write-Host '  Licenciamento Windows...' -ForegroundColor Gray
+    $license = @(
+        Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL AND Name LIKE 'Windows%'" -Property Name, Description, LicenseStatus -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $status = switch ([int]$_.LicenseStatus) {
+                0 { 'Nao licenciado' }; 1 { 'Licenciado' }; 2 { 'Carencia inicial' }
+                3 { 'Carencia adicional' }; 4 { 'Carencia nao genuina' }; 5 { 'Notificacao' }
+                6 { 'Carencia estendida' }; default { 'Indeterminado' }
+            }
+
+            [PSCustomObject]@{
+                Produto        = $_.Name
+                Descricao      = $_.Description
+                EstadoAtivacao = $status
+                ChaveProduto   = '[NAO COLETADA]'
+            }
+        }
+    )
+
+    Write-Host '  Antivirus e Firewall...' -ForegroundColor Gray
+    $antivirus = @(
+        Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntivirusProduct -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            [PSCustomObject]@{
+                Nome          = $_.displayName
+                Caminho       = $_.pathToSignedProductExe
+                EstadoBruto   = $_.productState
+                Interpretacao = 'Estado bruto coletado; requer validacao especifica do produto'
+            }
+        }
+    )
+
+    $firewall = @()
+    if (Get-Command Get-NetFirewallProfile -ErrorAction SilentlyContinue) {
+        try {
+            $firewall = @(Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object {
+                [PSCustomObject]@{
+                    Perfil      = $_.Name
+                    Habilitado  = $_.Enabled
+                    AcaoEntrada = [string]$_.DefaultInboundAction
+                    AcaoSaida   = [string]$_.DefaultOutboundAction
+                }
+            })
+        } catch {
+            Write-Warning "Nao foi possivel consultar o Firewall: $($_.Exception.Message)"
+        }
+    }
+
+    Write-Host '  Atualizacoes e Drivers...' -ForegroundColor Gray
+    $updates = @(Get-HotFix -ErrorAction SilentlyContinue | ForEach-Object {
+        [PSCustomObject]@{
+            KB             = $_.HotFixID
+            Descricao      = $_.Description
+            InstaladoPor   = $_.InstalledBy
+            DataInstalacao = Format-CimDate $_.InstalledOn
+        }
+    })
+
+    $drivers = @(Get-CimInstance Win32_PnPSignedDriver -Property DeviceName, Manufacturer, DriverVersion, DriverDate, IsSigned, DriverProviderName -ErrorAction SilentlyContinue |
+        Where-Object { $_.DeviceName } |
+        ForEach-Object {
+            [PSCustomObject]@{
+                Dispositivo = ConvertTo-SafeText $_.DeviceName
+                Fabricante  = ConvertTo-SafeText $_.Manufacturer
+                Versao      = $_.DriverVersion
+                Data        = Format-CimDate $_.DriverDate
+                Assinado    = $_.IsSigned
+                Provedor    = ConvertTo-SafeText $_.DriverProviderName
+            }
+        })
+
+    [PSCustomObject]@{
+        ProgramasInstalados    = $programs
+        MicrosoftOffice        = $office
+        LicenciamentoWindows   = $license
+        Antivirus              = $antivirus
+        Firewall               = $firewall
+        AtualizacoesInstaladas = $updates
+        Drivers                = $drivers
+    }
+}
+
+# ============================================================
+# REDE E CLASSIFICACAO GIGABIT / FAST ETHERNET / WI-FI
+# ============================================================
+
+function Get-NetworkSpeedClassification {
+    param(
+        [int64]$BitsPerSecond,
+        [string]$InterfaceType,
+        [string]$Description
+    )
+
+    $isWifi = ($InterfaceType -match 'Wireless|802\.11|Wi-Fi') -or ($Description -match 'Wi-Fi|Wireless|802\.11|WLAN')
+
+    if ($BitsPerSecond -le 0) {
+        return [PSCustomObject]@{
+            TipoConexao    = if ($isWifi) { 'Wi-Fi (Sem Fio)' } else { 'Ethernet / Cabo' }
+            VelocidadeMbps = 0
+            LinkFormatado  = 'Desconectado / N/D'
+            PadraoRede     = 'Sem link ativo'
+        }
+    }
+
+    $mbps = [math]::Round($BitsPerSecond / 1000000, 0)
+    $gbps = [math]::Round($BitsPerSecond / 1000000000, 2)
+    $linkText = if ($mbps -ge 1000) { "$gbps Gbps ($mbps Mbps)" } else { "$mbps Mbps" }
+
+    if ($isWifi) {
+        return [PSCustomObject]@{
+            TipoConexao    = 'Wi-Fi (Sem Fio)'
+            VelocidadeMbps = $mbps
+            LinkFormatado  = $linkText
+            PadraoRede     = "Wi-Fi ($linkText)"
+        }
+    }
+
+    $standard = if ($mbps -ge 10000) {
+        '10 Gigabit Ethernet (10 Gbps)'
+    } elseif ($mbps -ge 2500) {
+        'Multi-Gigabit Ethernet (2.5 / 5 Gbps)'
+    } elseif ($mbps -ge 1000) {
+        'Gigabit Ethernet (1 Gbps)'
+    } elseif ($mbps -ge 100) {
+        'Fast Ethernet (100 Mbps - Nao Gigabit)'
+    } else {
+        'Ethernet Legado (10 Mbps)'
+    }
+
+    return [PSCustomObject]@{
+        TipoConexao    = 'Ethernet (Cabo)'
+        VelocidadeMbps = $mbps
+        LinkFormatado  = $linkText
+        PadraoRede     = $standard
+    }
+}
+
+function Get-NetworkInventory {
+    Write-Host '  Adaptadores e classificacao Gigabit/Ethernet...' -ForegroundColor Gray
+
+    $netAdapterMap = @{}
+    if (Get-Command Get-NetAdapter -ErrorAction SilentlyContinue) {
+        Get-NetAdapter -ErrorAction SilentlyContinue | ForEach-Object {
+            $netAdapterMap[[int]$_.ifIndex] = $_
+        }
+    }
+
+    $wmiSpeedMap = @{}
+    Get-CimInstance Win32_NetworkAdapter -Property InterfaceIndex, Speed, NetConnectionStatus -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($_.InterfaceIndex) {
+            $wmiSpeedMap[[int]$_.InterfaceIndex] = $_
+        }
+    }
+
+    $allAdapters = @(
+        Get-CimInstance Win32_NetworkAdapterConfiguration -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.MACAddress -and
+            $_.Description -notmatch 'WAN Miniport|Kernel Debug|Microsoft Wi-Fi Direct|Bluetooth|TAP-Windows|Hyper-V Virtual Switch'
+        } |
+        ForEach-Object {
+            $idx = [int]$_.InterfaceIndex
+            $netAdp = if ($netAdapterMap.ContainsKey($idx)) { $netAdapterMap[$idx] } else { $null }
+            $wmiAdp = if ($wmiSpeedMap.ContainsKey($idx))   { $wmiSpeedMap[$idx] }   else { $null }
+
+            [int64]$rawSpeed = 0
+            if ($netAdp -and $netAdp.TransmitLinkSpeed -gt 0) {
+                $rawSpeed = [int64]$netAdp.TransmitLinkSpeed
+            } elseif ($wmiAdp -and $wmiAdp.Speed -gt 0) {
+                $rawSpeed = [int64]$wmiAdp.Speed
+            }
+
+            $ifType = if ($netAdp) { [string]$netAdp.MediaType + ' ' + [string]$netAdp.PhysicalMediaType } else { '' }
+            $speedInfo = Get-NetworkSpeedClassification -BitsPerSecond $rawSpeed -InterfaceType $ifType -Description $_.Description
+
+            $statusText = if ($netAdp) {
+                [string]$netAdp.Status
+            } elseif ($_.IPEnabled) {
+                'Up'
+            } else {
+                'Disconnected'
+            }
+
+            [PSCustomObject]@{
+                NomeInterface  = if ($netAdp) { $netAdp.Name } else { "Interface $idx" }
+                Descricao      = $_.Description
+                Status         = $statusText
+                IPEnabled      = [bool]$_.IPEnabled
+                TipoConexao    = $speedInfo.TipoConexao
+                PadraoRede     = $speedInfo.PadraoRede
+                VelocidadeLink = $speedInfo.LinkFormatado
+                VelocidadeMbps = $speedInfo.VelocidadeMbps
+                MAC            = $_.MACAddress
+                DHCP           = $_.DHCPEnabled
+                EnderecosIP    = @($_.IPAddress)
+                Mascara        = @($_.IPSubnet)
+                Gateway        = @($_.DefaultIPGateway)
+                DNS            = @($_.DNSServerSearchOrder)
+                ServidorDHCP   = $_.DHCPServer
+                DominioDNS     = $_.DNSDomain
+            }
+        }
+    )
+
+    $shares = @(Get-CimInstance Win32_Share -ErrorAction SilentlyContinue | ForEach-Object {
+        [PSCustomObject]@{ Nome = $_.Name; Caminho = $_.Path; Tipo = $_.Type; Descricao = $_.Description }
+    })
+
+    $mappedDrives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=4' -ErrorAction SilentlyContinue | ForEach-Object {
+        [PSCustomObject]@{ Unidade = $_.DeviceID; Caminho = $_.ProviderName; Nome = $_.VolumeName }
+    })
+
+    $processCache = @{ 0 = 'Sistema' }
+    Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
+        $processCache[$_.Id] = $_.ProcessName
+    }
+
+    Write-Host '  Portas TCP/UDP e vizinhos ARP...' -ForegroundColor Gray
+    $tcp = @()
+    if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
+        try {
+            $tcp = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Select-Object -First 500 | ForEach-Object {
+                $procName = if ($processCache.ContainsKey($_.OwningProcess)) { $processCache[$_.OwningProcess] } else { 'Processo indisponivel' }
+                [PSCustomObject]@{
+                    EnderecoLocal = $_.LocalAddress
+                    Porta         = $_.LocalPort
+                    PID           = $_.OwningProcess
+                    Processo      = $procName
+                }
+            })
+        } catch {
+            Write-Warning "Nao foi possivel consultar portas TCP: $($_.Exception.Message)"
+        }
+    }
+
+    $udp = @()
+    if (Get-Command Get-NetUDPEndpoint -ErrorAction SilentlyContinue) {
+        try {
+            $udp = @(Get-NetUDPEndpoint -ErrorAction Stop | Select-Object -First 500 | ForEach-Object {
+                $procName = if ($processCache.ContainsKey($_.OwningProcess)) { $processCache[$_.OwningProcess] } else { 'Processo indisponivel' }
+                [PSCustomObject]@{
+                    EnderecoLocal = $_.LocalAddress
+                    Porta         = $_.LocalPort
+                    PID           = $_.OwningProcess
+                    Processo      = $procName
+                }
+            })
+        } catch {
+            Write-Warning "Nao foi possivel consultar endpoints UDP: $($_.Exception.Message)"
+        }
+    }
+
+    $neighbors = @()
+    if (Get-Command Get-NetNeighbor -ErrorAction SilentlyContinue) {
+        try {
+            $neighbors = @(Get-NetNeighbor -ErrorAction Stop |
+                Where-Object {
+                    $_.LinkLayerAddress -and
+                    $_.LinkLayerAddress -ne '00-00-00-00-00-00' -and
+                    $_.IPAddress -notmatch '^(224\.|239\.|ff)'
+                } | ForEach-Object {
+                    [PSCustomObject]@{
+                        Interface = $_.InterfaceAlias
+                        IP        = $_.IPAddress
+                        MAC       = $_.LinkLayerAddress
+                        Estado    = [string]$_.State
+                    }
+                })
+        } catch {
+            Write-Warning "Nao foi possivel consultar dispositivos conhecidos: $($_.Exception.Message)"
+        }
+    }
+
+    $printers = @(Get-CimInstance Win32_Printer -Property Name, DriverName, PortName, Shared, Default, Network -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            [PSCustomObject]@{
+                Nome          = $_.Name
+                Driver        = $_.DriverName
+                Porta         = $_.PortName
+                Compartilhada = $_.Shared
+                Padrao        = $_.Default
+                Rede          = $_.Network
+            }
+        })
+
+    [PSCustomObject]@{
+        Adaptadores                  = $allAdapters
+        Compartilhamentos            = $shares
+        UnidadesMapeadas             = $mappedDrives
+        PortasTCPEmEscuta            = $tcp
+        EndpointsUDP                 = $udp
+        DispositivosConhecidosNaRede = $neighbors
+        Impressoras                  = $printers
+    }
+}
+
+# ============================================================
+# GEOLOCALIZACAO
+# ============================================================
+
+function Get-ComputerLocation {
+    param([switch]$SkipExternalIpLookup)
+
+    $result = [PSCustomObject]@{
+        Disponivel           = $false
+        StatusServicoWindows = 'Desconhecido'
+        Latitude             = $null
+        Longitude            = $null
+        PrecisaoMetros       = $null
+        Cidade               = $null
+        Regiao               = $null
+        Pais                 = $null
+        DataHora             = $null
+        Metodo               = 'NAO IDENTIFICADO'
+        Provedor             = 'NAO IDENTIFICADO'
+        Observacao           = $null
+        ErroWindows          = $null
+        ErroIP               = $null
+    }
+
+    $service = Get-Service -Name lfsvc -ErrorAction SilentlyContinue
+    if ($service) {
+        $result.StatusServicoWindows = if ($service.StartType -eq 'Disabled') { 'Desativado' } else { [string]$service.Status }
+    } else {
+        $result.StatusServicoWindows = 'Servico indisponivel'
+    }
+
+    $watcher = $null
+    try {
+        Add-Type -AssemblyName System.Device -ErrorAction Stop
+        $watcher = New-Object System.Device.Location.GeoCoordinateWatcher
+        $watcher.Start()
+
+        $timeout = (Get-Date).AddSeconds(6)
+        while ([string]$watcher.Status -ne 'Ready' -and (Get-Date) -lt $timeout) {
+            Start-Sleep -Milliseconds 250
+        }
+
+        if ([string]$watcher.Status -eq 'Ready' -and $watcher.Position.Location -and -not $watcher.Position.Location.IsUnknown) {
+            $pos = $watcher.Position.Location
+            if ($pos.Latitude -ge -90 -and $pos.Latitude -le 90 -and $pos.Longitude -ge -180 -and $pos.Longitude -le 180) {
+                $result.Disponivel     = $true
+                $result.Latitude       = [math]::Round($pos.Latitude, 6)
+                $result.Longitude      = [math]::Round($pos.Longitude, 6)
+                $result.PrecisaoMetros = if ($pos.HorizontalAccuracy -gt 0) { [math]::Round($pos.HorizontalAccuracy, 1) } else { $null }
+                $result.DataHora       = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+                $result.Metodo         = 'Servico de localizacao do Windows'
+                $result.Provedor       = 'Windows'
+                $result.Observacao     = 'Localizacao obtida localmente pelo Windows.'
+                return $result
+            }
+        }
+        $result.ErroWindows = 'O servico nao forneceu coordenadas validas.'
+    }
+    catch {
+        $result.ErroWindows = $_.Exception.Message
+    }
+    finally {
+        if ($null -ne $watcher) {
+            try { $watcher.Stop(); $watcher.Dispose() } catch {}
+        }
+    }
+
+    if ($SkipExternalIpLookup) {
+        $result.Observacao = 'Consulta externa por IP desabilitada por politica de execucao.'
+        return $result
+    }
+
+    try {
+        $response = Invoke-RestMethod -Uri 'https://ipwho.is/' -Method Get -TimeoutSec 8 -ErrorAction Stop
+        if ($response.success -eq $true -and $null -ne $response.latitude -and $null -ne $response.longitude) {
+            $lat = [double]$response.latitude
+            $lon = [double]$response.longitude
+
+            if ($lat -ge -90 -and $lat -le 90 -and $lon -ge -180 -and $lon -le 180) {
+                $result.Disponivel = $true
+                $result.Latitude   = [math]::Round($lat, 6)
+                $result.Longitude  = [math]::Round($lon, 6)
+                $result.DataHora   = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+                $result.Metodo     = 'Geolocalizacao aproximada por IP'
+                $result.Provedor   = 'ipwho.is'
+                $result.Cidade     = if ($response.city)    { ConvertTo-SafeText $response.city }    else { 'NAO IDENTIFICADA' }
+                $result.Regiao     = if ($response.region)  { ConvertTo-SafeText $response.region }  else { 'NAO IDENTIFICADA' }
+                $result.Pais       = if ($response.country) { ConvertTo-SafeText $response.country } else { 'NAO IDENTIFICADO' }
+                $result.Observacao = 'Localizacao aproximada pelo IP publico.'
+                return $result
+            }
+        }
+        $result.ErroIP = if ($response.message) { [string]$response.message } else { 'Resposta invalida do provedor IP.' }
+    }
+    catch {
+        $result.ErroIP = $_.Exception.Message
+    }
+
+    $result.Observacao = 'Nenhuma fonte de geolocalizacao forneceu dados validos.'
+    return $result
+}
+
+# ============================================================
+# SEGURANCA DO DIRETORIO E GERACAO DE RELATORIOS
+# ============================================================
+
+function Set-InventoryDirectorySecurity {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        New-Item -ItemType Directory -Path $Path -Force -ErrorAction Stop | Out-Null
+    }
+
+    try {
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+
+        $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+        $propagation = [System.Security.AccessControl.PropagationFlags]::None
+        $accessType  = [System.Security.AccessControl.AccessControlType]::Allow
+
+        $allowedSids = @(
+            'S-1-5-18',
+            'S-1-5-32-544',
+            [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        )
+
+        foreach ($sidValue in ($allowedSids | Select-Object -Unique)) {
+            $sid  = New-Object System.Security.Principal.SecurityIdentifier($sidValue)
+            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+                $sid, [System.Security.AccessControl.FileSystemRights]::FullControl,
+                $inheritance, $propagation, $accessType
+            )
+            $acl.AddAccessRule($rule)
+        }
+
+        Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+    }
+    catch {
+        Write-Warning "Aviso: Nao foi possivel aplicar ACL restrita (execute como Administrador para isolamento total): $($_.Exception.Message)"
+    }
+
+    $directory = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    $directory.Attributes = $directory.Attributes -bor [System.IO.FileAttributes]::Hidden
+}
+
+function New-InventoryHtml {
+    param(
+        [Parameter(Mandatory = $true)] $Inventory,
+        [Parameter(Mandatory = $true)] [string]$JsonContent,
+        [Parameter(Mandatory = $true)] [string]$HtmlPath,
+        [Parameter(Mandatory = $true)] [string]$DownloadFileName
+    )
+
+    $compName = Get-HtmlEncoded $Inventory.Identificacao.NomeComputador
+    $scriptVer = Get-HtmlEncoded $Inventory.Versao
+    $collectionDate = Get-HtmlEncoded $Inventory.DataColeta
+    $duration = Get-HtmlEncoded "$($Inventory.DuracaoSeg)s"
+
+    $safeJsonForScript = $JsonContent -replace '</', '<\/'
+
+    $html = @"
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<title>Seattle Inventory - $compName</title>
+<style>
+    :root {
+        --bg: #f1f5f9; --surface: #ffffff; --primary: #0f172a; --accent: #2563eb;
+        --accent-hover: #1d4ed8; --text: #1e293b; --muted: #64748b; --border: #e2e8f0;
+        --ok-bg: #dcfce7; --ok-text: #166534; --warn-bg: #fef9c3; --warn-text: #854d0e;
+        --err-bg: #fee2e2; --err-text: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 24px; line-height: 1.45; }
+    .container { max-width: 1360px; margin: auto; }
+    header { background: var(--primary); color: #fff; padding: 24px 28px; border-radius: 12px; margin-bottom: 20px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
+    header h1 { margin: 0; font-size: 24px; letter-spacing: -0.3px; }
+    header .sub { color: #94a3b8; font-size: 13px; margin-top: 4px; }
+    .header-actions { display: flex; gap: 10px; align-items: center; }
+    .btn { padding: 10px 16px; background: var(--accent); color: #fff; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; transition: background .15s; }
+    .btn:hover { background: var(--accent-hover); }
+    .btn-secondary { background: #334155; }
+    .btn-secondary:hover { background: #475569; }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .kpi { background: var(--surface); padding: 16px 18px; border-radius: 10px; border: 1px solid var(--border); box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+    .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 700; }
+    .kpi .value { font-size: 17px; font-weight: 700; color: var(--primary); margin-top: 4px; word-break: break-word; }
+    .kpi .detail { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; border-bottom: 2px solid var(--border); padding-bottom: 10px; }
+    .tab-btn { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; }
+    .tab-btn:hover { background: #e2e8f0; }
+    .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .card { background: var(--surface); padding: 20px; border-radius: 10px; border: 1px solid var(--border); margin-bottom: 18px; box-shadow: 0 1px 4px rgba(0,0,0,.04); }
+    .card h2 { margin: 0 0 14px 0; font-size: 17px; color: var(--primary); border-bottom: 1px solid var(--border); padding-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+    .kv-item { background: #f8fafc; padding: 10px 12px; border-radius: 6px; border-left: 3px solid var(--accent); font-size: 13px; }
+    .kv-item strong { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; margin-bottom: 2px; }
+
+    .search-box { width: 100%; max-width: 380px; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; margin-bottom: 12px; }
+    .table-wrap { overflow-x: auto; max-height: 520px; border: 1px solid var(--border); border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+    th { background: #f8fafc; color: var(--primary); font-weight: 700; padding: 10px 12px; border-bottom: 2px solid var(--border); position: sticky; top: 0; z-index: 1; }
+    td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tr:hover td { background: #f8fafc; }
+
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-ok { background: var(--ok-bg); color: var(--ok-text); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-text); }
+    .badge-err { background: var(--err-bg); color: var(--err-text); }
+    .badge-neutral { background: #e2e8f0; color: #334155; }
+
+    .bar-bg { width: 100%; background: #e2e8f0; height: 8px; border-radius: 999px; overflow: hidden; margin-top: 4px; }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .bar-fill.warn { background: #eab308; }
+    .bar-fill.crit { background: #dc2626; }
