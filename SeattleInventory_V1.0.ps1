@@ -276,13 +276,35 @@ function Get-ComputerInventory {
         UltimoBoot             = $os.LastBootUpTime
     }
 }
-
 function Format-CimDate {
     param($DateValue)
+
     if ($null -eq $DateValue) { return $null }
-    if ($DateValue -is [datetime]) { return $DateValue.ToString('yyyy-MM-dd HH:mm:ss') }
-    return (ConvertTo-SafeText $DateValue)
+
+    # 1. Se ja for DateTime nativo
+    if ($DateValue -is [datetime]) {
+        return $DateValue.ToString('yyyy-MM-dd HH:mm:ss')
+    }
+
+    $str = [string]$DateValue
+
+    # 2. Se vier no formato JSON Microsoft /Date(1796756374502)/
+    if ($str -match '/Date\((-?\d+)\)/') {
+        $ms = [int64]$Matches[1]
+        $epoch = [datetime]::new(1970, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+        return $epoch.AddMilliseconds($ms).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')
+    }
+
+    # 3. Se vier no formato DMTF WMI (ex: 20261208185005.000000-180)
+    if ($str -match '^\d{14}\.\d{6}[+-]\d{3}$') {
+        try {
+            return [System.Management.ManagementDateTimeConverter]::ToDateTime($str).ToString('yyyy-MM-dd HH:mm:ss')
+        } catch {}
+    }
+
+    return (ConvertTo-SafeText $str)
 }
+
 
 
 
