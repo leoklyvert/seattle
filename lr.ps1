@@ -1,4 +1,3 @@
-```powershell
 # ============================================================
 # SEATTLE - LR TECNOLOGIA
 # Modulo principal
@@ -423,4 +422,3 @@ function Menu-Principal {
 # ============================================================
 
 Menu-Principal
-```
