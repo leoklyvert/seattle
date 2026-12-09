@@ -1,29 +1,29 @@
 # ============================================================
 # ROBO LR TECNOLOGIA
 # Biblioteca Compartilhada de Identidade Visual & Relatorios HTML
-# Versao 1.0.0
+# Versao 1.0.1
 # ============================================================
 
-$Script:RoboLogoUrl = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png'
+$Script:RoboLogoUrl = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png';
 
 function Get-RoboHtmlEncoded {
     param([string]$Texto)
     if ([string]::IsNullOrEmpty($Texto)) { return '' }
-    return [System.Net.WebUtility]::HtmlEncode($Texto)
+    return [System.Net.WebUtility]::HtmlEncode($Texto);
 }
 
 function Get-RoboLogoDataUri {
-    param([string]$Url =$Script:RoboLogoUrl)
+    param([string]$Url = $Script:RoboLogoUrl)
     try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $wc = New-Object System.Net.WebClient
-        $bytes = $wc.DownloadData($Url)
-        if ($bytes -and$bytes.Length -gt 0) {
-            $b64 = [Convert]::ToBase64String($bytes)
-            return "data:image/png;base64,$b64"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;
+        $wc = New-Object System.Net.WebClient;
+        $bytes = $wc.DownloadData($Url);
+        if ($bytes -and $bytes.Length -gt 0) {
+            $b64 = [Convert]::ToBase64String($bytes);
+            return "data:image/png;base64,$b64";
         }
     } catch {}
-    return $Url
+    return $Url;
 }
 
 function Get-RoboHtmlShell {
@@ -35,8 +35,8 @@ function Get-RoboHtmlShell {
         [string]$RodapeExtra = ''
     )
 
-    $logoSrc = Get-RoboLogoDataUri
-    $tituloEnc = Get-RoboHtmlEncoded$TituloRelatorio
+    $logoSrc = Get-RoboLogoDataUri;
+    $tituloEnc = Get-RoboHtmlEncoded $TituloRelatorio;
 
     return @"
 <!DOCTYPE html>
@@ -147,5 +147,5 @@ function Get-RoboHtmlShell {
 </div>
 </body>
 </html>
-"@
+"@;
 }
