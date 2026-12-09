@@ -1,15 +1,14 @@
 # ============================================================
 # SEATTLE - LR TECNOLOGIA
-# Modulo: Manutencao & Maximizacao de Desempenho (Autonomo)
-# Versao 3.2.0
+# Modulo: Diagnostico Primario & Manutencao Inteligente (Autonomo)
+# Versao 4.0.0
 #
-# Execucao direta e transparente (Zero-Interacao):
-# - Detecta automaticamente Desktop vs Notebook e SSD vs HDD
-# - Cria Ponto de Restauracao, backup do Registro e script de reversao
-# - Desativa UAC (gerenciado pelo servidor), desinstala OneDrive e remove bloatwares
-# - Desativa recursos nao usados, telemetria e core parking
-# - Libera RAM, limpa caches (Temp, Windows Update, Navegadores, Teams) e otimiza NTFS
-# - Exibe relatorio detalhado de todas as modificacoes feitas ao final
+# Fluxo em 2 Fases (Zero-Interacao):
+# - FASE 1 (Diagnostico): Analisa HDD vs SSD, espaco livre, RAM instalada/uso,
+#   carga de CPU, uptime, Top processos consumidores e volume de lixo acumulado.
+# - FASE 2 (Manutencao): Aplica backup/rollback, desativa UAC, remove OneDrive
+#   e bloatwares, destrava CPU/RAM, ajusta servicos conforme o hardware,
+#   limpa caches e otimiza disco/rede.
 #
 # Uso opcional para desfazer tudo: .\manutenção.ps1 -Reverter
 # ============================================================
@@ -22,7 +21,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
-$Versao = '3.2.0'
+$Versao = '4.0.0'
 
 $PastaBase    = Join-Path $env:ProgramData 'LR Tecnologia\Seattle\Manutencao'
 $PastaLogs    = Join-Path $PastaBase 'Logs'
@@ -36,12 +35,12 @@ foreach ($Pasta in @($PastaBase, $PastaLogs, $PastaBackups)) {
     } catch {}
 }
 
-$ArquivoLog      = Join-Path $PastaLogs 'Seattle-Manutencao.log'
-$ArquivoEstado   = Join-Path $PastaBackups 'Estado-Original.json'
-$ScriptReversao  = Join-Path $PastaBackups 'Reverter-Manutencao.ps1'
+$ArquivoLog     = Join-Path $PastaLogs 'Seattle-Manutencao.log'
+$ArquivoEstado  = Join-Path $PastaBackups 'Estado-Original.json'
+$ScriptReversao = Join-Path $PastaBackups 'Reverter-Manutencao.ps1'
 
 # ============================================================
-# FUNCOES DE INFRAESTRUTURA E SEGURANCA
+# FUNCOES AUXILIARES
 # ============================================================
 
 function Write-Log {
@@ -150,29 +149,199 @@ if ($Reverter) {
 }
 
 # ============================================================
-# EXECUCAO AUTONOMA E TRANSPARENTE
+# INICIO DA EXECUCAO
 # ============================================================
 
 Clear-Host
 Write-Host ''
-Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host "         SEATTLE OPTIMIZER & MANUTENCAO v$Versao" -ForegroundColor Cyan
-Write-Host '                    LR TECNOLOGIA' -ForegroundColor Cyan
-Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host "Equipamento: $env:COMPUTERNAME | Inicio: $(Get-Date -Format 'HH:mm:ss')" -ForegroundColor Gray
+Write-Host '================================================================================' -ForegroundColor Cyan
+Write-Host "           SEATTLE DIAGNOSTICO & MANUTENCAO INTELIGENTE v$Versao" -ForegroundColor Cyan
+Write-Host '                              LR TECNOLOGIA' -ForegroundColor Cyan
+Write-Host '================================================================================' -ForegroundColor Cyan
 
 $isAdmin = Test-IsAdmin
-if (-not $isAdmin) {
-    Write-Host '[AVISO] Executando sem privilegios de Administrador. Algumas otimizacoes de sistema serao ignoradas.' -ForegroundColor Yellow
-    Write-Log 'AVISO: Execucao iniciada sem privilegios de Administrador.'
-} else {
-    Write-Log "Iniciando Manutencao Autonoma v$Versao como Administrador."
+$inicio = Get-Date
+Write-Log "Iniciando Diagnostico e Manutencao v$Versao (Admin=$isAdmin)."
+
+# ============================================================
+# FASE 1: DIAGNOSTICO PRIMARIO DE PERFORMANCE E GARGALOS
+# ============================================================
+Write-Host ''
+Write-Host '>>> FASE 1: EXECUTANDO DIAGNOSTICO PRIMARIO DO COMPUTADOR...' -ForegroundColor Yellow
+
+$diagnosticoItens = New-Object System.Collections.Generic.List[PSCustomObject]
+function Add-DiagItem {
+    param([string]$Severidade, [string]$Item, [string]$Detalhes)
+    $diagnosticoItens.Add([PSCustomObject]@{
+        Severidade = $Severidade # CRITICO, ATENCAO, OK
+        Item       = $Item
+        Detalhes   = $Detalhes
+    })
 }
 
-$inicio = Get-Date
+# 1.1 Tipo de Equipamento (Notebook vs Desktop)
+$temBateria = $false
+try {
+    $bat = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
+    if ($bat.Count -gt 0) { $temBateria = $true }
+} catch {}
+$tipoEquipamento = if ($temBateria) { 'Notebook' } else { 'Desktop' }
+
+# 1.2 Armazenamento Principal (HDD Mecanico vs SSD/NVMe e Espaco Livre)
+$tipoDiscoPrincipal = 'Desconhecido'
+$isHddMecanico = $false
+$espacoLivrePct = 100
+$espacoLivreGB = 0
+$espacoTotalGB = 0
+
+try {
+    $sysDriveLetter = ($env:SystemDrive -replace ':', '')
+    $vol = Get-Volume -DriveLetter $sysDriveLetter -ErrorAction SilentlyContinue
+    if ($vol -and $vol.Size -gt 0) {
+        $espacoLivreGB = [math]::Round($vol.SizeRemaining / 1GB, 1)
+        $espacoTotalGB = [math]::Round($vol.Size / 1GB, 1)
+        $espacoLivrePct = [math]::Round(($vol.SizeRemaining / $vol.Size) * 100, 1)
+    }
+    $part = Get-Partition -DriveLetter $sysDriveLetter -ErrorAction SilentlyContinue
+    $disk = if ($part) { Get-PhysicalDisk -DeviceNumber $part.DiskNumber -ErrorAction SilentlyContinue } else { $null }
+    if ($disk) {
+        if ($disk.BusType -eq 'NVMe') { $tipoDiscoPrincipal = 'SSD NVMe' }
+        elseif ($disk.MediaType -eq 'SSD') { $tipoDiscoPrincipal = 'SSD' }
+        elseif ($disk.MediaType -eq 'HDD') {
+            $tipoDiscoPrincipal = 'HDD Mecanico'
+            $isHddMecanico = $true
+        } else {
+            $tipoDiscoPrincipal = "$($disk.MediaType) ($($disk.BusType))"
+        }
+    }
+} catch {}
+
+if ($isHddMecanico) {
+    Add-DiagItem -Severidade 'CRITICO' -Item 'Disco Principal (HDD Mecanico)' -Detalhes 'HD mecanico causa lentidao severa no Windows 10/11. Recomendar upgrade para SSD.'
+} else {
+    Add-DiagItem -Severidade 'OK' -Item "Disco Principal ($tipoDiscoPrincipal)" -Detalhes 'Armazenamento rapido adequado para o sistema.'
+}
+
+if ($espacoLivrePct -lt 10) {
+    Add-DiagItem -Severidade 'CRITICO' -Item 'Espaco em Disco Critico' -Detalhes "Apenas $espacoLivreGB GB livres ($espacoLivrePct% de $espacoTotalGB GB). Risco de travamento."
+} elseif ($espacoLivrePct -lt 20) {
+    Add-DiagItem -Severidade 'ATENCAO' -Item 'Espaco em Disco Baixo' -Detalhes "$espacoLivreGB GB livres ($espacoLivrePct% de $espacoTotalGB GB)."
+} else {
+    Add-DiagItem -Severidade 'OK' -Item 'Espaco em Disco' -Detalhes "$espacoLivreGB GB livres ($espacoLivrePct% disponivel)."
+}
+
+# 1.3 Memoria RAM Instalada e Consumo Atual
+$ramTotalKB = [long]8388608
+$ramLivreKB = [long]4194304
+try {
+    $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory -ErrorAction SilentlyContinue
+    if ($osInfo) {
+        $ramTotalKB = [long]$osInfo.TotalVisibleMemorySize
+        $ramLivreKB = [long]$osInfo.FreePhysicalMemory
+    }
+} catch {}
+$ramTotalGB = [math]::Round($ramTotalKB / 1MB, 1)
+$ramUsadaGB = [math]::Round(($ramTotalKB - $ramLivreKB) / 1MB, 1)
+$ramUsoPct  = [math]::Round((($ramTotalKB - $ramLivreKB) / $ramTotalKB) * 100, 0)
+$poucaRam   = ($ramTotalGB -le 8.2)
+
+if ($ramTotalGB -le 4.2) {
+    Add-DiagItem -Severidade 'CRITICO' -Item "Pouca RAM Instalada ($ramTotalGB GB)" -Detalhes 'Capacidade insuficiente para Windows 10/11 moderno. Recomendar upgrade.'
+} elseif ($poucaRam) {
+    Add-DiagItem -Severidade 'ATENCAO' -Item "RAM Limitrofe ($ramTotalGB GB)" -Detalhes '8 GB exige otimizacao agressiva de processos em segundo plano.'
+} else {
+    Add-DiagItem -Severidade 'OK' -Item "RAM Instalada ($ramTotalGB GB)" -Detalhes 'Capacidade fisica adequada.'
+}
+
+if ($ramUsoPct -ge 85) {
+    Add-DiagItem -Severidade 'CRITICO' -Item "Consumo Alto de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de $ramTotalGB GB em uso no momento."
+} elseif ($ramUsoPct -ge 70) {
+    Add-DiagItem -Severidade 'ATENCAO' -Item "Consumo Elevado de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de $ramTotalGB GB em uso no momento."
+} else {
+    Add-DiagItem -Severidade 'OK' -Item "Consumo de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de $ramTotalGB GB em uso."
+}
+
+# 1.4 Carga de CPU e Uptime (Tempo sem reiniciar)
+$cpuCargaPct = 0
+$uptimeDias = 0
+try {
+    $cpuSamples = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue | Select-Object -ExpandProperty LoadPercentage)
+    if ($cpuSamples.Count -gt 0) {
+        $cpuCargaPct = [math]::Round(($cpuSamples | Measure-Object -Average).Average, 0)
+    }
+    if ($osInfo -and $osInfo.LastBootUpTime) {
+        $uptimeDias = [math]::Round(((Get-Date) - $osInfo.LastBootUpTime).TotalDays, 1)
+    }
+} catch {}
+
+if ($cpuCargaPct -ge 80) {
+    Add-DiagItem -Severidade 'CRITICO' -Item "Processamento Elevado ($cpuCargaPct%)" -Detalhes 'CPU sobrecarregada no momento da analise.'
+} elseif ($cpuCargaPct -ge 50) {
+    Add-DiagItem -Severidade 'ATENCAO' -Item "Processamento Moderado/Alto ($cpuCargaPct%)" -Detalhes 'Carga acima do normal em repouso.'
+} else {
+    Add-DiagItem -Severidade 'OK' -Item "Carga Atual da CPU ($cpuCargaPct%)" -Detalhes 'Processador operando dentro da normalidade.'
+}
+
+if ($uptimeDias -ge 7) {
+    Add-DiagItem -Severidade 'ATENCAO' -Item "Tempo Ligado ($uptimeDias dias)" -Detalhes 'Computador ha muito tempo sem reiniciar (acumulo de cache/kernel).'
+}
+
+# 1.5 Top Processos Consumidores de RAM e CPU
+$topRam = @(Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 3)
+$topRamTexto = ($topRam | ForEach-Object { "$($_.ProcessName) ($([math]::Round($_.WorkingSet64 / 1MB, 0)) MB)" }) -join ', '
+
+$topCpu = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne 'Idle' } | Sort-Object CPU -Descending | Select-Object -First 3)
+$topCpuTexto = ($topCpu | ForEach-Object { "$($_.ProcessName) ($([math]::Round($_.CPU, 0))s)" }) -join ', '
+
+# 1.6 Calculo Previo de Arquivos Temporarios e Caches Acumulados
+$pastasDiag = @(
+    $env:TEMP,
+    (Join-Path $env:LOCALAPPDATA 'Temp'),
+    (Join-Path $env:WINDIR 'Temp'),
+    (Join-Path $env:WINDIR 'SoftwareDistribution\Download'),
+    (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data\Default\Cache'),
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data\Default\Cache'),
+    (Join-Path $env:APPDATA 'Microsoft\Teams\Cache'),
+    (Join-Path $env:LOCALAPPDATA 'Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\Cache')
+)
+$lixoEstimado = [long]0
+foreach ($pd in $pastasDiag) { $lixoEstimado += Get-FolderSize -Caminho $pd }
+
+if ($lixoEstimado -ge 2GB) {
+    Add-DiagItem -Severidade 'CRITICO' -Item 'Acumulo Alto de Temporarios/Cache' -Detalhes "$(Format-ByteSize $lixoEstimado) de arquivos temporarios e caches acumulados."
+} elseif ($lixoEstimado -ge 500MB) {
+    Add-DiagItem -Severidade 'ATENCAO' -Item 'Acumulo de Temporarios/Cache' -Detalhes "$(Format-ByteSize $lixoEstimado) detectados para limpeza."
+} else {
+    Add-DiagItem -Severidade 'OK' -Item 'Arquivos Temporarios/Cache' -Detalhes "$(Format-ByteSize $lixoEstimado) acumulados."
+}
+
+# Exibe Quadro de Diagnostico Primario
+Write-Host ''
+Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
+Write-Host " DIAGNOSTICO INICIAL | $env:COMPUTERNAME ($tipoEquipamento) | Uptime: ${uptimeDias}d" -ForegroundColor White
+Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
+foreach ($d in $diagnosticoItens) {
+    $cor = switch ($d.Severidade) { 'CRITICO' { 'Red' } 'ATENCAO' { 'Yellow' } default { 'Green' } }
+    $sevPad = $d.Severidade.PadRight(7)
+    Write-Host (" [{0}] {1}: {2}" -f $sevPad, $d.Item, $d.Detalhes) -ForegroundColor $cor
+    Write-Log "Diagnostico [$($d.Severidade)] $($d.Item): $($d.Detalhes)"
+}
+Write-Host " [INFO   ] Maiores consumidores de RAM : $topRamTexto" -ForegroundColor Gray
+Write-Host " [INFO   ] Processos com mais tempo CPU: $topCpuTexto" -ForegroundColor Gray
+Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
+
+# ============================================================
+# FASE 2: MANUTENCAO AUTONOMA ADAPTADA AO DIAGNOSTICO
+# ============================================================
+Write-Host ''
+Write-Host '>>> FASE 2: EXECUTANDO MANUTENCAO E OTIMIZACAO ADAPTATIVA...' -ForegroundColor Cyan
+
+if (-not $isAdmin) {
+    Write-Host '[AVISO] Executando sem Administrador. Ajustes de sistema e servicos serao limitados.' -ForegroundColor Yellow
+}
+
 $totalEspacoLiberado = [long]0
 $relatorioModificacoes = New-Object System.Collections.Generic.List[PSCustomObject]
-
 function Add-RelatorioItem {
     param([string]$Categoria, [string]$Modificacao, [string]$Status)
     $relatorioModificacoes.Add([PSCustomObject]@{
@@ -181,26 +350,6 @@ function Add-RelatorioItem {
         Status      = $Status
     })
 }
-
-# Detecta perfil do hardware (Notebook vs Desktop e RAM)
-$temBateria = $false
-try {
-    $bat = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
-    if ($bat.Count -gt 0) { $temBateria = $true }
-} catch {}
-
-$ramTotalKB = [long]8388608
-try {
-    $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize -ErrorAction SilentlyContinue
-    if ($osInfo -and $osInfo.TotalVisibleMemorySize -gt 0) {
-        $ramTotalKB = [long]$osInfo.TotalVisibleMemorySize
-    }
-} catch {}
-$ramTotalGB = [math]::Round($ramTotalKB / 1MB, 1)
-$tipoEquipamento = if ($temBateria) { 'Notebook (Bateria detectada)' } else { 'Desktop / Workstation' }
-
-Write-Host "Perfil Detectado: $tipoEquipamento | RAM: $ramTotalGB GB" -ForegroundColor DarkCyan
-Write-Host ''
 
 # ------------------------------------------------------------
 # ETAPA 1: SALVAGUARDA, PONTO DE RESTAURACAO E BACKUP ROLLBACK
@@ -219,9 +368,8 @@ if ($isAdmin) {
         Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
         Checkpoint-Computer -Description "Seattle Manutencao v$Versao" -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
         $pontoCriado = 'Criado com sucesso'
-        Write-Log 'Ponto de restauracao criado com sucesso.'
     } catch {
-        $pontoCriado = 'Nao criado (limite de 24h do Windows ou VSS inativo)'
+        $pontoCriado = 'Nao criado (limite 24h Windows ou VSS inativo)'
     }
 }
 
@@ -238,22 +386,18 @@ try {
     if ($null -ne $uacVal) { $uacOriginal = [int]$uacVal }
 } catch {}
 
+# Define lista de servicos conforme o diagnostico de hardware (HDD ou pouca RAM ganha alivio extra de I/O)
 $servicosAlvo = @(
-    @{ Name = 'Fax';              Desc = 'Servico de Fax legado' },
-    @{ Name = 'MapsBroker';       Desc = 'Gerenciador de Mapas Baixados' },
-    @{ Name = 'RetailDemo';       Desc = 'Servico de Demonstracao de Loja' },
-    @{ Name = 'DiagTrack';        Desc = 'Telemetria e Experiencia do Usuario Conectado' },
-    @{ Name = 'dmwappushservice'; Desc = 'Roteamento de Mensagens Push WAP (Telemetria)' },
-    @{ Name = 'WerSvc';           Desc = 'Relatorio de Erros do Windows' },
-    @{ Name = 'RemoteRegistry';   Desc = 'Registro Remoto' },
-    @{ Name = 'XpsSvc';           Desc = 'Servicos de Documento XPS' },
-    @{ Name = 'WalletService';    Desc = 'Carteira Digital Microsoft' },
-    @{ Name = 'lfsvc';            Desc = 'Servico de Geolocalizacao' }
+    'Fax', 'MapsBroker', 'RetailDemo', 'DiagTrack', 'dmwappushservice',
+    'WerSvc', 'RemoteRegistry', 'XpsSvc', 'WalletService', 'lfsvc'
 )
+if ($isHddMecanico -or $poucaRam) {
+    $servicosAlvo += @('SysMain', 'WSearch')
+}
 
 $estadoServicos = @()
-foreach ($svcItem in $servicosAlvo) {
-    $s = Get-CimInstance -ClassName Win32_Service -Filter "Name='$($svcItem.Name)'" -ErrorAction SilentlyContinue
+foreach ($svcName in $servicosAlvo) {
+    $s = Get-CimInstance -ClassName Win32_Service -Filter "Name='$svcName'" -ErrorAction SilentlyContinue
     if ($s) {
         $estadoServicos += [pscustomobject]@{
             Name      = $s.Name
@@ -296,32 +440,24 @@ if (-not (Test-Path -LiteralPath $ArquivoEstado)) {
     $linhasReversao | Set-Content -LiteralPath $ScriptReversao -Encoding UTF8
 }
 
-Add-RelatorioItem -Categoria 'Salvaguarda' -Modificacao 'Ponto de Restauracao do Sistema' -Status $pontoCriado
-Add-RelatorioItem -Categoria 'Salvaguarda' -Modificacao 'Exportacao de Backup .REG e Script de Reversao' -Status 'Salvo em ProgramData'
+Add-RelatorioItem -Categoria 'Salvaguarda' -Modificacao 'Ponto de Restauracao e Script de Reversao' -Status $pontoCriado
 
 # ------------------------------------------------------------
 # ETAPA 2: DESATIVACAO DE UAC, ONEDRIVE E BLOATWARES
 # ------------------------------------------------------------
 Write-Host '[2/8] Desativando UAC, removendo OneDrive e limpando bloatwares...' -ForegroundColor Green
 
-# Desativacao do UAC (gerenciado centralmente pelo servidor)
 if ($isAdmin) {
     $uacPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
     $uacOk1 = Set-RegistryValueSafe -Path $uacPath -Name 'EnableLUA' -Value 0 -Type 'DWord'
     $uacOk2 = Set-RegistryValueSafe -Path $uacPath -Name 'ConsentPromptBehaviorAdmin' -Value 0 -Type 'DWord'
     $uacOk3 = Set-RegistryValueSafe -Path $uacPath -Name 'PromptOnSecureDesktop' -Value 0 -Type 'DWord'
     if ($uacOk1 -and $uacOk2 -and $uacOk3) {
-        Add-RelatorioItem -Categoria 'Sistema & UAC' -Modificacao 'Controle de Conta de Usuario (UAC / EnableLUA=0)' -Status 'Desativado (Requer reinicio)'
-    } else {
-        Add-RelatorioItem -Categoria 'Sistema & UAC' -Modificacao 'Controle de Conta de Usuario (UAC)' -Status 'Falha ao aplicar'
+        Add-RelatorioItem -Categoria 'Sistema & UAC' -Modificacao 'Controle de Conta de Usuario (UAC / EnableLUA=0)' -Status 'Desativado'
     }
 }
 
-# Desinstalacao do Microsoft OneDrive
-try {
-    Stop-Process -Name 'OneDrive' -Force -ErrorAction SilentlyContinue
-} catch {}
-
+try { Stop-Process -Name 'OneDrive' -Force -ErrorAction SilentlyContinue } catch {}
 $candidatosOneDrive = @(
     (Join-Path $env:SystemRoot 'System32\OneDriveSetup.exe'),
     (Join-Path $env:SystemRoot 'SysWOW64\OneDriveSetup.exe'),
@@ -336,47 +472,26 @@ if ($setupOneDrive) {
         if ($isAdmin) {
             Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive' -Name 'DisableFileSyncNGSC' -Value 1 -Type 'DWord' | Out-Null
         }
-        Write-Log 'OneDrive desinstalado com sucesso.'
-        Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive (Cliente & Integracao Explorer)' -Status 'Desinstalado e bloqueado'
+        Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive (Cliente & Integracao Explorer)' -Status 'Desinstalado'
     } catch {
-        Write-Log "Falha ao desinstalar OneDrive: $($_.Exception.Message)"
-        Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive' -Status 'Falha na execucao'
+        Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive' -Status 'Falha'
     }
 } else {
-    Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive' -Status 'Nao instalado / Ja removido'
+    Add-RelatorioItem -Categoria 'Desinstalacao' -Modificacao 'Microsoft OneDrive' -Status 'Nao instalado'
 }
 
-# Remocao de bloatwares consumidores pre-instalados (preserva Store, Calc, SnippingTool, Photos e Office)
 $bloatApps = @(
-    'Clipchamp.Clipchamp',
-    'Microsoft.549981C3F5F10',          # Cortana legado
-    'Microsoft.BingFinance',
-    'Microsoft.BingNews',
-    'Microsoft.BingSports',
-    'Microsoft.BingWeather',
-    'Microsoft.GamingApp',
-    'Microsoft.GetHelp',
-    'Microsoft.Getstarted',
-    'Microsoft.MicrosoftOfficeHub',     # App promocional "Obter o Office"
-    'Microsoft.MicrosoftSolitaireCollection',
-    'Microsoft.MixedReality.Portal',
-    'Microsoft.People',
-    'Microsoft.PowerAutomateDesktop',
-    'Microsoft.SkypeApp',
-    'Microsoft.Todos',
-    'Microsoft.WindowsFeedbackHub',
-    'Microsoft.WindowsMaps',
-    'Microsoft.Xbox.TCUI',
-    'Microsoft.XboxApp',
-    'Microsoft.XboxGameOverlay',
-    'Microsoft.XboxGamingOverlay',
-    'Microsoft.XboxIdentityProvider',
-    'Microsoft.XboxSpeechToTextOverlay',
-    'Microsoft.YourPhone',              # Vincular ao Celular
-    'Microsoft.ZuneMusic',              # Groove / Media Player legado
-    'Microsoft.ZuneVideo',              # Filmes e TV
-    'MicrosoftCorporationII.QuickAssist',
-    'Microsoft.Copilot'                 # Copilot consumidor
+    'Clipchamp.Clipchamp', 'Microsoft.549981C3F5F10', 'Microsoft.BingFinance',
+    'Microsoft.BingNews', 'Microsoft.BingSports', 'Microsoft.BingWeather',
+    'Microsoft.GamingApp', 'Microsoft.GetHelp', 'Microsoft.Getstarted',
+    'Microsoft.MicrosoftOfficeHub', 'Microsoft.MicrosoftSolitaireCollection',
+    'Microsoft.MixedReality.Portal', 'Microsoft.People', 'Microsoft.PowerAutomateDesktop',
+    'Microsoft.SkypeApp', 'Microsoft.Todos', 'Microsoft.WindowsFeedbackHub',
+    'Microsoft.WindowsMaps', 'Microsoft.Xbox.TCUI', 'Microsoft.XboxApp',
+    'Microsoft.XboxGameOverlay', 'Microsoft.XboxGamingOverlay',
+    'Microsoft.XboxIdentityProvider', 'Microsoft.XboxSpeechToTextOverlay',
+    'Microsoft.YourPhone', 'Microsoft.ZuneMusic', 'Microsoft.ZuneVideo',
+    'MicrosoftCorporationII.QuickAssist', 'Microsoft.Copilot'
 )
 
 $removidosCount = 0
@@ -392,7 +507,6 @@ foreach ($app in $bloatApps) {
             Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null
     }
 }
-Write-Log "Bloatwares removidos: $removidosCount pacotes."
 Add-RelatorioItem -Categoria 'Debloat Apps' -Modificacao 'Bloatwares consumidores (Xbox, Bing, Clipchamp, Copilot, etc.)' -Status "$removidosCount removidos"
 
 # ------------------------------------------------------------
@@ -418,9 +532,7 @@ if ($isAdmin) {
             if (-not $planoAlvo -and ($listaPlanos -match "(?i)$guidHighPerf")) {
                 $planoAlvo = $guidHighPerf
             }
-            if ($planoAlvo) {
-                & powercfg.exe /setactive $planoAlvo 2>$null | Out-Null
-            }
+            if ($planoAlvo) { & powercfg.exe /setactive $planoAlvo 2>$null | Out-Null }
             & powercfg.exe /hibernate off 2>$null | Out-Null
             Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Plano Desempenho Maximo + Hibernacao Off (Desktop)' -Status 'Aplicado'
         } else {
@@ -431,15 +543,12 @@ if ($isAdmin) {
         & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100 2>$null | Out-Null
         & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100 2>$null | Out-Null
         & powercfg.exe /setactive SCHEME_CURRENT 2>$null | Out-Null
-        Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Core Parking Desativado (100% dos nucleos ativos na tomada)' -Status 'Aplicado'
+        Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Core Parking Desativado (100% nucleos ativos na tomada)' -Status 'Aplicado'
     } catch {}
 
-    if (Set-RegistryValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' -Name 'PowerThrottlingOff' -Value 1 -Type 'DWord') {
-        Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Power Throttling Desativado (Sem estrangulamento de apps)' -Status 'Aplicado'
-    }
-    if (Set-RegistryValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name 'Win32PrioritySeparation' -Value 38 -Type 'DWord') {
-        Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Win32PrioritySeparation = 38 (Prioridade janela ativa)' -Status 'Aplicado'
-    }
+    Set-RegistryValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' -Name 'PowerThrottlingOff' -Value 1 -Type 'DWord' | Out-Null
+    Set-RegistryValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name 'Win32PrioritySeparation' -Value 38 -Type 'DWord' | Out-Null
+    Add-RelatorioItem -Categoria 'Energia & CPU' -Modificacao 'Power Throttling Off + Prioridade Janela Ativa (38)' -Status 'Aplicado'
 }
 
 # ------------------------------------------------------------
@@ -449,11 +558,9 @@ Write-Host '[4/8] Desativando recursos nao usados, telemetria e processos em seg
 
 Set-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarDa' -Value 0 -Type 'DWord' | Out-Null
 Set-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Feeds' -Name 'ShellFeedsTaskbarViewMode' -Value 2 -Type 'DWord' | Out-Null
-Add-RelatorioItem -Categoria 'Recursos & RAM' -Modificacao 'Widgets e Noticias/Interesses (WebView2) desativados' -Status 'Aplicado'
-
 Set-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' -Name 'GlobalUserDisabled' -Value 1 -Type 'DWord' | Out-Null
 Set-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' -Name 'BackgroundAppGlobalToggle' -Value 0 -Type 'DWord' | Out-Null
-Add-RelatorioItem -Categoria 'Recursos & RAM' -Modificacao 'Aplicativos em Segundo Plano do Usuario bloqueados' -Status 'Aplicado'
+Add-RelatorioItem -Categoria 'Recursos & RAM' -Modificacao 'Widgets, WebView2 e Apps em Segundo Plano bloqueados' -Status 'Aplicado'
 
 $cdmPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
 foreach ($cdmKey in @(
@@ -474,19 +581,17 @@ if ($isAdmin) {
     Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo' -Name 'DisabledByGroupPolicy' -Value 1 -Type 'DWord' | Out-Null
     Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'StartupBoostEnabled' -Value 0 -Type 'DWord' | Out-Null
     Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'BackgroundModeEnabled' -Value 0 -Type 'DWord' | Out-Null
-    Add-RelatorioItem -Categoria 'Recursos & RAM' -Modificacao 'Telemetria Windows e Edge Startup Boost / Background Mode' -Status 'Desativados'
-
     Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' -Name 'DODownloadMode' -Value 1 -Type 'DWord' | Out-Null
-    Add-RelatorioItem -Categoria 'Rede & Update' -Modificacao 'Windows Update P2P restrito apenas a LAN Local' -Status 'Aplicado'
+    Add-RelatorioItem -Categoria 'Recursos & RAM' -Modificacao 'Telemetria, Edge Background e Update P2P restrito a LAN' -Status 'Aplicado'
 
     Set-RegistryValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'SvcHostSplitThresholdInKB' -Value $ramTotalKB -Type 'DWord' | Out-Null
     try { Enable-MMAgent -MemoryCompression -ErrorAction SilentlyContinue } catch {}
-    Add-RelatorioItem -Categoria 'Memoria RAM' -Modificacao "Consolidacao svchost ($ramTotalGB GB) + Compressao de Memoria" -Status 'Aplicado'
+    Add-RelatorioItem -Categoria 'Memoria RAM' -Modificacao "Consolidacao svchost ($ramTotalGB GB) + Compressao RAM" -Status 'Aplicado'
 
     $servicosAjustadosLista = @()
-    foreach ($svcItem in $servicosAlvo) {
+    foreach ($svcName in $servicosAlvo) {
         try {
-            $svcObj = Get-Service -Name $svcItem.Name -ErrorAction SilentlyContinue
+            $svcObj = Get-Service -Name $svcName -ErrorAction SilentlyContinue
             if ($svcObj) {
                 if ($svcObj.Status -eq 'Running') {
                     Stop-Service -Name $svcObj.Name -Force -ErrorAction SilentlyContinue
@@ -497,7 +602,8 @@ if ($isAdmin) {
         } catch {}
     }
     if ($servicosAjustadosLista.Count -gt 0) {
-        Add-RelatorioItem -Categoria 'Servicos' -Modificacao ("Servicos em modo Manual: " + ($servicosAjustadosLista -join ', ')) -Status "$($servicosAjustadosLista.Count) ajustados"
+        $perfilSvc = if ($isHddMecanico -or $poucaRam) { 'Perfil HDD/RAM Baixa' } else { 'Perfil Padrao' }
+        Add-RelatorioItem -Categoria 'Servicos' -Modificacao "Servicos em Manual ($perfilSvc)" -Status "$($servicosAjustadosLista.Count) ajustados"
     }
 }
 
@@ -591,18 +697,12 @@ if ($isAdmin) {
 
     try {
         $sysDriveLetter = ($env:SystemDrive -replace ':', '')
-        $part = Get-Partition -DriveLetter $sysDriveLetter -ErrorAction SilentlyContinue
-        $disk = if ($part) { Get-PhysicalDisk -DeviceNumber $part.DiskNumber -ErrorAction SilentlyContinue } else { $null }
-
-        if ($disk -and ($disk.MediaType -eq 'SSD' -or $disk.BusType -eq 'NVMe')) {
-            Optimize-Volume -DriveLetter $sysDriveLetter -ReTrim -ErrorAction SilentlyContinue
-            Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao "Otimizacao TRIM na unidade $env:SystemDrive (SSD/NVMe)" -Status 'Concluido'
-        } elseif ($disk -and $disk.MediaType -eq 'HDD') {
+        if ($isHddMecanico) {
             Optimize-Volume -DriveLetter $sysDriveLetter -Defrag -ErrorAction SilentlyContinue
             Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao "Desfragmentacao na unidade $env:SystemDrive (HDD)" -Status 'Concluido'
         } else {
             Optimize-Volume -DriveLetter $sysDriveLetter -ReTrim -ErrorAction SilentlyContinue
-            Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao "Otimizacao de Volume $env:SystemDrive" -Status 'Concluido'
+            Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao "Otimizacao TRIM na unidade $env:SystemDrive ($tipoDiscoPrincipal)" -Status 'Concluido'
         }
     } catch {}
 }
@@ -642,7 +742,7 @@ Write-Host ''
 Write-Host '================================================================================' -ForegroundColor Green
 Write-Host "            RELATORIO DE MODIFICACOES - SEATTLE MANUTENCAO v$Versao" -ForegroundColor Green
 Write-Host '================================================================================' -ForegroundColor Green
-Write-Host "Equipamento: $env:COMPUTERNAME | Perfil: $tipoEquipamento | Tempo: ${duracao}s" -ForegroundColor White
+Write-Host "Equipamento: $env:COMPUTERNAME | Hardware: $tipoEquipamento / $tipoDiscoPrincipal / $ramTotalGB GB RAM | Tempo: ${duracao}s" -ForegroundColor White
 Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
 
 foreach ($reg in $relatorioModificacoes) {
@@ -658,6 +758,11 @@ Write-Host " ESPACO TOTAL RECUPERADO : $(Format-ByteSize $totalEspacoLiberado)" 
 Write-Host " LOG COMPLETO            : $ArquivoLog" -ForegroundColor Gray
 Write-Host " SCRIPT DE REVERSAO      : $ScriptReversao" -ForegroundColor Gray
 Write-Host '================================================================================' -ForegroundColor Green
+
+if ($isHddMecanico -or $ramTotalGB -le 4.2) {
+    Write-Host 'ALERTA DE HARDWARE: Gargalo fisico detectado no diagnostico (HDD Mecanico ou RAM <= 4GB).' -ForegroundColor Red
+    Write-Host 'Recomende ao cliente o upgrade fisico para ganho definitivo de velocidade.' -ForegroundColor Red
+}
 Write-Host 'Recomendacao: Reinicie o computador para consolidar UAC, kernel e servicos.' -ForegroundColor Yellow
 
 Write-Log "Manutencao v$Versao concluida em ${duracao}s. Espaco total recuperado: $(Format-ByteSize $totalEspacoLiberado)."
