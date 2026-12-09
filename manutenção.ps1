@@ -1,9 +1,9 @@
 # ============================================================
-# SEATTLE - LR TECNOLOGIA
+# ROBO LR TECNOLOGIA
 # Modulo: Diagnostico Primario & Manutencao Inteligente (Autonomo)
-# Versao 4.1.1
+# Versao 4.1.2
 #
-# Fluxo em 2 Fases (Zero-Interacao):
+# Fluxo em 3 Fases (Zero-Interacao):
 # - FASE 1 (Diagnostico): Analisa HDD vs SSD, espaco livre, RAM instalada/uso,
 #   carga de CPU, uptime, Top processos consumidores e volume de lixo acumulado.
 # - FASE 2 (Manutencao): Aplica backup/rollback, desativa UAC, remove OneDrive
@@ -23,16 +23,15 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$ProgressPreference = 'SilentlyContinue'
-$Versao = '4.1.1'
+$ProgressPreference = 'SilentlyContinue'$Versao = '4.1.2'
 $LogoUrlGitHub = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png'
 
-$PastaBase       = Join-Path $env:ProgramData 'LR Tecnologia\Seattle\Manutencao'
-$PastaLogs       = Join-Path $PastaBase 'Logs'
-$PastaBackups    = Join-Path $PastaBase 'Backups'
-$PastaRelatorios = Join-Path $PastaBase 'Relatorios'
+$PastaBase       = Join-Path$env:ProgramData 'LR Tecnologia\Robo\Manutencao'
+$PastaLogs       = Join-Path$PastaBase 'Logs'
+$PastaBackups    = Join-Path$PastaBase 'Backups'
+$PastaRelatorios = Join-Path$PastaBase 'Relatorios'
 
-foreach ($Pasta in @($PastaBase, $PastaLogs, $PastaBackups, $PastaRelatorios)) {
+foreach ($Pasta in @($PastaBase,$PastaLogs, $PastaBackups,$PastaRelatorios)) {
     try {
         if (-not (Test-Path -LiteralPath $Pasta)) {
             New-Item -Path $Pasta -ItemType Directory -Force | Out-Null
@@ -40,9 +39,9 @@ foreach ($Pasta in @($PastaBase, $PastaLogs, $PastaBackups, $PastaRelatorios)) {
     } catch {}
 }
 
-$ArquivoLog     = Join-Path $PastaLogs 'Seattle-Manutencao.log'
-$ArquivoEstado  = Join-Path $PastaBackups 'Estado-Original.json'
-$ScriptReversao = Join-Path $PastaBackups 'Reverter-Manutencao.ps1'
+$ArquivoLog     = Join-Path$PastaLogs 'Robo-LR-Manutencao.log'
+$ArquivoEstado  = Join-Path$PastaBackups 'Estado-Original.json'
+$ScriptReversao = Join-Path$PastaBackups 'Reverter-Manutencao.ps1'
 
 # ============================================================
 # FUNCOES AUXILIARES
@@ -51,8 +50,8 @@ $ScriptReversao = Join-Path $PastaBackups 'Reverter-Manutencao.ps1'
 function Write-Log {
     param([string]$Mensagem)
     try {
-        $linha = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - $Mensagem"
-        Add-Content -LiteralPath $ArquivoLog -Encoding UTF8 -Value $linha
+        $linha = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') -$Mensagem"
+        Add-Content -LiteralPath $ArquivoLog -Encoding UTF8 -Value$linha
     } catch {}
 }
 
@@ -84,7 +83,7 @@ function Get-LogoDataUri {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $wc = New-Object System.Net.WebClient
         $bytes = $wc.DownloadData($Url)
-        if ($bytes -and $bytes.Length -gt 0) {
+        if ($bytes -and$bytes.Length -gt 0) {
             $b64 = [Convert]::ToBase64String($bytes)
             return "data:image/png;base64,$b64"
         }
@@ -94,31 +93,30 @@ function Get-LogoDataUri {
 
 function Get-FolderSize {
     param([string]$Caminho)
-    if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath $Caminho -PathType Container)) {
+    if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath$Caminho -PathType Container)) {
         return [long]0
     }
     try {
-        $s = (Get-ChildItem -LiteralPath $Caminho -Force -File -Recurse -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
-        if ($null -eq $s) { return [long]0 }
+        $s = (Get-ChildItem -LiteralPath$Caminho -Force -File -Recurse -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+        if ($null -eq$s) { return [long]0 }
         return [long]$s
     } catch { return [long]0 }
 }
 
 function Clear-FolderSafe {
     param([string]$Caminho, [string]$Descricao)
-    if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath $Caminho -PathType Container)) {
+    if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath$Caminho -PathType Container)) {
         return [long]0
     }
-    $antes = Get-FolderSize -Caminho $Caminho
+    $antes = Get-FolderSize -Caminho$Caminho
     foreach ($item in @(Get-ChildItem -LiteralPath $Caminho -Force -ErrorAction SilentlyContinue)) {
         try {
             Remove-Item -LiteralPath $item.FullName -Force -Recurse -ErrorAction Stop
         } catch {}
     }
-    $depois   = Get-FolderSize -Caminho $Caminho
-    $liberado = [Math]::Max([long]0, ($antes - $depois))
+    $depois   = Get-FolderSize -Caminho $Caminho$liberado = [Math]::Max([long]0, ($antes -$depois))
     if ($liberado -gt 0) {
-        Write-Log "Limpeza [$Descricao]: $(Format-ByteSize $liberado) liberados."
+        Write-Log "Limpeza [$Descricao]: $(Format-ByteSize$liberado) liberados."
     }
     return $liberado
 }
@@ -134,11 +132,11 @@ function Set-RegistryValueSafe {
         if (-not (Test-Path -LiteralPath $Path)) {
             New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
         }
-        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
-        Write-Log "Registro ajustado: $Path -> $Name = $Value ($Type)"
+        New-ItemProperty -Path $Path -Name$Name -Value $Value -PropertyType$Type -Force -ErrorAction Stop | Out-Null
+        Write-Log "Registro ajustado: $Path ->$Name = $Value ($Type)"
         return $true
     } catch {
-        Write-Log "Falha registro $Path -> $Name : $($_.Exception.Message)"
+        Write-Log "Falha registro $Path ->$Name : $($_.Exception.Message)"
         return $false
     }
 }
@@ -150,7 +148,7 @@ function Set-RegistryValueSafe {
 function Invoke-RollbackTotal {
     Write-Host ''
     Write-Host '============================================================' -ForegroundColor Yellow
-    Write-Host '         SEATTLE - REVERSAO DE ALTERACOES (ROLLBACK)' -ForegroundColor Yellow
+    Write-Host '     ROBO LR TECNOLOGIA - REVERSAO DE ALTERACOES (ROLLBACK)' -ForegroundColor Yellow
     Write-Host '============================================================' -ForegroundColor Yellow
 
     if (-not (Test-IsAdmin)) {
@@ -180,12 +178,10 @@ if ($Reverter) {
 Clear-Host
 Write-Host ''
 Write-Host '================================================================================' -ForegroundColor Cyan
-Write-Host "           SEATTLE DIAGNOSTICO & MANUTENCAO INTELIGENTE v$Versao" -ForegroundColor Cyan
-Write-Host '                              LR TECNOLOGIA' -ForegroundColor Cyan
+Write-Host "      ROBO LR TECNOLOGIA - DIAGNOSTICO & MANUTENCAO INTELIGENTE v$Versao" -ForegroundColor Cyan
 Write-Host '================================================================================' -ForegroundColor Cyan
 
-$isAdmin = Test-IsAdmin
-$inicio = Get-Date
+$isAdmin = Test-IsAdmin$inicio = Get-Date
 Write-Log "Iniciando Diagnostico e Manutencao v$Versao (Admin=$isAdmin)."
 
 # ============================================================
@@ -196,8 +192,7 @@ Write-Host '>>> FASE 1: EXECUTANDO DIAGNOSTICO PRIMARIO DO COMPUTADOR...' -Foreg
 
 $diagnosticoItens = New-Object System.Collections.Generic.List[PSCustomObject]
 function Add-DiagItem {
-    param([string]$Severidade, [string]$Item, [string]$Detalhes)
-    $diagnosticoItens.Add([PSCustomObject]@{
+    param([string]$Severidade, [string]$Item, [string]$Detalhes)$diagnosticoItens.Add([PSCustomObject]@{
         Severidade = $Severidade # CRITICO, ATENCAO, OK
         Item       = $Item
         Detalhes   = $Detalhes
@@ -205,36 +200,29 @@ function Add-DiagItem {
 }
 
 # 1.1 Tipo de Equipamento (Notebook vs Desktop)
-$temBateria = $false
+$temBateria =$false
 try {
     $bat = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
-    if ($bat.Count -gt 0) { $temBateria = $true }
+    if ($bat.Count -gt 0) { $temBateria =$true }
 } catch {}
 $tipoEquipamento = if ($temBateria) { 'Notebook' } else { 'Desktop' }
 
 # 1.2 Armazenamento Principal (HDD Mecanico vs SSD/NVMe e Espaco Livre)
-$tipoDiscoPrincipal = 'Desconhecido'
-$isHddMecanico = $false
-$espacoLivrePct = 100
-$espacoLivreGB = 0
-$espacoTotalGB = 0
+$tipoDiscoPrincipal = 'Desconhecido'$isHddMecanico = $false$espacoLivrePct = 100
+$espacoLivreGB = 0$espacoTotalGB = 0
 
 try {
     $sysDriveLetter = ($env:SystemDrive -replace ':', '')
-    $vol = Get-Volume -DriveLetter $sysDriveLetter -ErrorAction SilentlyContinue
-    if ($vol -and $vol.Size -gt 0) {
-        $espacoLivreGB = [math]::Round($vol.SizeRemaining / 1GB, 1)
-        $espacoTotalGB = [math]::Round($vol.Size / 1GB, 1)
-        $espacoLivrePct = [math]::Round(($vol.SizeRemaining / $vol.Size) * 100, 1)
+    $vol = Get-Volume -DriveLetter$sysDriveLetter -ErrorAction SilentlyContinue
+    if ($vol -and $vol.Size -gt 0) {$espacoLivreGB = [math]::Round($vol.SizeRemaining / 1GB, 1)$espacoTotalGB = [math]::Round($vol.Size / 1GB, 1)$espacoLivrePct = [math]::Round(($vol.SizeRemaining / $vol.Size) * 100, 1)
     }
-    $part = Get-Partition -DriveLetter $sysDriveLetter -ErrorAction SilentlyContinue
-    $disk = if ($part) { Get-PhysicalDisk -DeviceNumber $part.DiskNumber -ErrorAction SilentlyContinue } else { $null }
+    $part = Get-Partition -DriveLetter$sysDriveLetter -ErrorAction SilentlyContinue
+    $disk = if ($part) { Get-PhysicalDisk -DeviceNumber $part.DiskNumber -ErrorAction SilentlyContinue } else {$null }
     if ($disk) {
-        if ($disk.BusType -eq 'NVMe') { $tipoDiscoPrincipal = 'SSD NVMe' }
-        elseif ($disk.MediaType -eq 'SSD') { $tipoDiscoPrincipal = 'SSD' }
-        elseif ($disk.MediaType -eq 'HDD') {
-            $tipoDiscoPrincipal = 'HDD Mecanico'
-            $isHddMecanico = $true
+        if ($disk.BusType -eq 'NVMe') {$tipoDiscoPrincipal = 'SSD NVMe' }
+        elseif ($disk.MediaType -eq 'SSD') {$tipoDiscoPrincipal = 'SSD' }
+        elseif ($disk.MediaType -eq 'HDD') {$tipoDiscoPrincipal = 'HDD Mecanico'
+            $isHddMecanico =$true
         } else {
             $tipoDiscoPrincipal = "$($disk.MediaType) ($($disk.BusType))"
         }
@@ -248,16 +236,15 @@ if ($isHddMecanico) {
 }
 
 if ($espacoLivrePct -lt 10) {
-    Add-DiagItem -Severidade 'CRITICO' -Item 'Espaco em Disco Critico' -Detalhes "Apenas $espacoLivreGB GB livres ($espacoLivrePct% de $espacoTotalGB GB). Risco de travamento."
+    Add-DiagItem -Severidade 'CRITICO' -Item 'Espaco em Disco Critico' -Detalhes "Apenas $espacoLivreGB GB livres ($espacoLivrePct\% de$espacoTotalGB GB). Risco de travamento."
 } elseif ($espacoLivrePct -lt 20) {
-    Add-DiagItem -Severidade 'ATENCAO' -Item 'Espaco em Disco Baixo' -Detalhes "$espacoLivreGB GB livres ($espacoLivrePct% de $espacoTotalGB GB)."
+    Add-DiagItem -Severidade 'ATENCAO' -Item 'Espaco em Disco Baixo' -Detalhes "$espacoLivreGB GB livres ($espacoLivrePct\% de$espacoTotalGB GB)."
 } else {
     Add-DiagItem -Severidade 'OK' -Item 'Espaco em Disco' -Detalhes "$espacoLivreGB GB livres ($espacoLivrePct% disponivel)."
 }
 
 # 1.3 Memoria RAM Instalada e Consumo Atual
-$ramTotalKB = [long]8388608
-$ramLivreKB = [long]4194304
+$ramTotalKB = [long]8388608$ramLivreKB = [long]4194304
 try {
     $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory,LastBootUpTime -ErrorAction SilentlyContinue
     if ($osInfo) {
@@ -265,9 +252,8 @@ try {
         $ramLivreKB = [long]$osInfo.FreePhysicalMemory
     }
 } catch {}
-$ramTotalGB = [math]::Round($ramTotalKB / 1MB, 1)
-$ramUsadaGB = [math]::Round(($ramTotalKB - $ramLivreKB) / 1MB, 1)
-$ramUsoPct  = [math]::Round((($ramTotalKB - $ramLivreKB) / $ramTotalKB) * 100, 0)
+$ramTotalGB = [math]::Round($ramTotalKB / 1MB, 1)$ramUsadaGB = [math]::Round(($ramTotalKB -$ramLivreKB) / 1MB, 1)
+$ramUsoPct  = [math]::Round((($ramTotalKB - $ramLivreKB) /$ramTotalKB) * 100, 0)
 $poucaRam   = ($ramTotalGB -le 8.2)
 
 if ($ramTotalGB -le 4.2) {
@@ -279,23 +265,22 @@ if ($ramTotalGB -le 4.2) {
 }
 
 if ($ramUsoPct -ge 85) {
-    Add-DiagItem -Severidade 'CRITICO' -Item "Consumo Alto de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de $ramTotalGB GB em uso no momento."
+    Add-DiagItem -Severidade 'CRITICO' -Item "Consumo Alto de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de$ramTotalGB GB em uso no momento."
 } elseif ($ramUsoPct -ge 70) {
-    Add-DiagItem -Severidade 'ATENCAO' -Item "Consumo Elevado de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de $ramTotalGB GB em uso no momento."
+    Add-DiagItem -Severidade 'ATENCAO' -Item "Consumo Elevado de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de$ramTotalGB GB em uso no momento."
 } else {
-    Add-DiagItem -Severidade 'OK' -Item "Consumo de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de $ramTotalGB GB em uso."
+    Add-DiagItem -Severidade 'OK' -Item "Consumo de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de$ramTotalGB GB em uso."
 }
 
 # 1.4 Carga de CPU e Uptime (Tempo sem reiniciar)
-$cpuCargaPct = 0
-$uptimeDias = 0
+$cpuCargaPct = 0$uptimeDias = 0
 try {
     $cpuSamples = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue | Select-Object -ExpandProperty LoadPercentage)
     if ($cpuSamples.Count -gt 0) {
         $cpuCargaPct = [math]::Round(($cpuSamples | Measure-Object -Average).Average, 0)
     }
-    if ($osInfo -and $osInfo.LastBootUpTime) {
-        $uptimeDias = [math]::Round(((Get-Date) - $osInfo.LastBootUpTime).TotalDays, 1)
+    if ($osInfo -and$osInfo.LastBootUpTime) {
+        $uptimeDias = [math]::Round(((Get-Date) -$osInfo.LastBootUpTime).TotalDays, 1)
     }
 } catch {}
 
@@ -317,7 +302,7 @@ if ($uptimeDias -ge 7) {
 $topRam = @(Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 3)
 $topRamTexto = ($topRam | ForEach-Object { "$($_.ProcessName) ($([math]::Round($_.WorkingSet64 / 1MB, 0)) MB)" }) -join ', '
 
-$topCpu = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne 'Idle' } | Sort-Object CPU -Descending | Select-Object -First 3)
+$topCpu = @(Get-Process -ErrorAction SilentlyContinue \vert{} Where-Object {$_.ProcessName -ne 'Idle' } | Sort-Object CPU -Descending | Select-Object -First 3)
 $topCpuTexto = ($topCpu | ForEach-Object { "$($_.ProcessName) ($([math]::Round($_.CPU, 0))s)" }) -join ', '
 
 # 1.6 Calculo Previo de Arquivos Temporarios e Caches Acumulados
@@ -339,7 +324,7 @@ if ($lixoEstimado -ge 2GB) {
 } elseif ($lixoEstimado -ge 500MB) {
     Add-DiagItem -Severidade 'ATENCAO' -Item 'Acumulo de Temporarios/Cache' -Detalhes "$(Format-ByteSize $lixoEstimado) detectados para limpeza."
 } else {
-    Add-DiagItem -Severidade 'OK' -Item 'Arquivos Temporarios/Cache' -Detalhes "$(Format-ByteSize $lixoEstimado) acumulados."
+    Add-DiagItem -Severidade 'OK' -Item 'Arquivos Temporarios/Cache' -Detalhes "$(Format-ByteSize$lixoEstimado) acumulados."
 }
 
 # Exibe Quadro de Diagnostico Primario
@@ -393,7 +378,7 @@ if ($isAdmin) {
     try { & reg.exe export 'HKLM\SOFTWARE\Policies\Microsoft\Windows' $backupRegHklm /y 2>$null | Out-Null } catch {}
     try {
         Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
-        Checkpoint-Computer -Description "Seattle Manutencao v$Versao" -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
+        Checkpoint-Computer -Description "Robo LR Tecnologia Manutencao v$Versao" -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
         $pontoCriado = 'Criado com sucesso'
     } catch {
         $pontoCriado = 'Nao criado (limite 24h Windows ou VSS inativo)'
@@ -444,7 +429,7 @@ if (-not (Test-Path -LiteralPath $ArquivoEstado)) {
     $baseline | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ArquivoEstado -Encoding UTF8
 
     $linhasReversao = @(
-        '# Script de Reversao Automatica - Seattle Manutencao',
+        '# Script de Reversao Automatica - Robo LR Tecnologia',
         '$ErrorActionPreference = "SilentlyContinue"'
     )
     if ($planoOriginalGuid) {
@@ -765,7 +750,7 @@ if ($isAdmin) {
 $fim = Get-Date
 $duracao = [math]::Round(($fim - $inicio).TotalSeconds, 1)
 $dataRelatorioFmt = Get-Date -Format 'dd/MM/yyyy HH:mm:ss'
-$arquivoHtml = Join-Path $PastaRelatorios "Seattle-Manutencao-$env:COMPUTERNAME-$(Get-Date -Format 'yyyyMMdd-HHmmss').html"
+$arquivoHtml = Join-Path $PastaRelatorios "Robo-LR-Manutencao-$env:COMPUTERNAME-$(Get-Date -Format 'yyyyMMdd-HHmmss').html"
 $logoSrc = Get-LogoDataUri -Url $LogoUrlGitHub
 
 $criticosCount = @($diagnosticoItens | Where-Object { $_.Severidade -eq 'CRITICO' }).Count
@@ -801,7 +786,7 @@ $htmlContent = @"
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Relat&oacute;rio de Manuten&ccedil;&atilde;o - $(Get-HtmlEncoded $env:COMPUTERNAME)</title>
+<title>Laudo de Manuten&ccedil;&atilde;o - $(Get-HtmlEncoded $env:COMPUTERNAME)</title>
 <style>
     :root {
         --primary: #0f2942;
@@ -893,8 +878,8 @@ $htmlContent = @"
                 <img src="$logoSrc" alt="LR Tecnologia" onerror="this.parentElement.style.display='none'">
             </div>
             <div>
-                <h1>SEATTLE &bull; LAUDO DE DIAGN&Oacute;STICO E MANUTEN&Ccedil;&Atilde;O</h1>
-                <p>LR Tecnologia &bull; Equipamento: <strong>$(Get-HtmlEncoded $env:COMPUTERNAME)</strong> &bull; Usu&aacute;rio: <strong>$(Get-HtmlEncoded $env:USERNAME)</strong> &bull; Data: $dataRelatorioFmt</p>
+                <h1>ROB&Ocirc; LR TECNOLOGIA &bull; LAUDO DE MANUTEN&Ccedil;&Atilde;O</h1>
+                <p>Equipamento: <strong>$(Get-HtmlEncoded $env:COMPUTERNAME)</strong> &bull; Usu&aacute;rio: <strong>$(Get-HtmlEncoded $env:USERNAME)</strong> &bull; Data: $dataRelatorioFmt</p>
             </div>
         </div>
         <button class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button>
@@ -954,7 +939,7 @@ $htmlContent = @"
     </div>
 
     <div class="footer">
-        Seattle Maintenance Engine v$Versao &bull; LR Tecnologia<br>
+        Rob&ocirc; LR Tecnologia v$Versao &bull; Diagn&oacute;stico &amp; Manuten&ccedil;&atilde;o Inteligente<br>
         Log t&eacute;cnico: $(Get-HtmlEncoded $ArquivoLog) &bull; Revers&atilde;o: $(Get-HtmlEncoded $ScriptReversao)
     </div>
 </div>
@@ -974,7 +959,7 @@ try {
 # ------------------------------------------------------------
 Write-Host ''
 Write-Host '================================================================================' -ForegroundColor Green
-Write-Host "            RELATORIO DE MODIFICACOES - SEATTLE MANUTENCAO v$Versao" -ForegroundColor Green
+Write-Host "          RELATORIO DE MODIFICACOES - ROBO LR TECNOLOGIA v$Versao" -ForegroundColor Green
 Write-Host '================================================================================' -ForegroundColor Green
 Write-Host "Equipamento: $env:COMPUTERNAME | Hardware: $tipoEquipamento / $tipoDiscoPrincipal / $ramTotalGB GB RAM | Tempo: ${duracao}s" -ForegroundColor White
 Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
