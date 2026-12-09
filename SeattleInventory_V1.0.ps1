@@ -1,151 +1,250 @@
 # ============================================================
 # ROBO LR TECNOLOGIA
-# Biblioteca Compartilhada de Identidade Visual & Relatorios HTML
-# Versao 1.0.1
+# Modulo: Inventario Completo & Auditoria de Ativos
+# Versao 2.0.2 (Identidade Visual Robô LR Tecnologia)
 # ============================================================
 
-$Script:RoboLogoUrl = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png';
+[CmdletBinding()]
+param(
+    [switch]$SemPausaFinal,
+    [switch]$NaoAbrirRelatorio
+)
 
-function Get-RoboHtmlEncoded {
-    param([string]$Texto)
-    if ([string]::IsNullOrEmpty($Texto)) { return '' }
-    return [System.Net.WebUtility]::HtmlEncode($Texto);
+$ErrorActionPreference = 'Continue';
+$ProgressPreference = 'SilentlyContinue';
+$Versao = '2.0.2';
+$LogoUrlFallback = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png';
+
+$PastaBase       = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Inventario';
+$PastaRelatorios = Join-Path $PastaBase 'Relatorios';
+foreach ($p in @($PastaBase, $PastaRelatorios)) {
+    if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -ItemType Directory -Force | Out-Null; }
 }
 
-function Get-RoboLogoDataUri {
-    param([string]$Url = $Script:RoboLogoUrl)
+# Importa biblioteca visual Robo-UI.ps1 se existir na mesma pasta
+$UiLibPath = Join-Path $PSScriptRoot 'Robo-UI.ps1';
+if (Test-Path -LiteralPath $UiLibPath) { . $UiLibPath; }
+
+function Get-HtmlEnc {
+    param([string]$T)
+    if ([string]::IsNullOrEmpty($T)) { return '' }
+    return [System.Net.WebUtility]::HtmlEncode($T);
+}
+
+function Get-LogoUri {
+    if (Get-Command Get-RoboLogoDataUri -ErrorAction SilentlyContinue) {
+        return Get-RoboLogoDataUri;
+    }
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;
         $wc = New-Object System.Net.WebClient;
-        $bytes = $wc.DownloadData($Url);
+        $bytes = $wc.DownloadData($LogoUrlFallback);
         if ($bytes -and $bytes.Length -gt 0) {
-            $b64 = [Convert]::ToBase64String($bytes);
-            return "data:image/png;base64,$b64";
+            return "data:image/png;base64,$([Convert]::ToBase64String($bytes))";
         }
     } catch {}
-    return $Url;
+    return $LogoUrlFallback;
 }
 
-function Get-RoboHtmlShell {
-    param(
-        [string]$TituloRelatorio,
-        [string]$SubtituloRelatorio,
-        [string]$KpiHtml,
-        [string]$CorpoHtml,
-        [string]$RodapeExtra = ''
-    )
+Clear-Host;
+Write-Host '';
+Write-Host '================================================================================' -ForegroundColor Cyan;
+Write-Host "         ROBO LR TECNOLOGIA - INVENTARIO & AUDITORIA DE ATIVOS v$Versao" -ForegroundColor Cyan;
+Write-Host '================================================================================' -ForegroundColor Cyan;
+Write-Host 'Coletando especificacoes de hardware, rede, sistema e softwares...' -ForegroundColor Yellow;
 
-    $logoSrc = Get-RoboLogoDataUri;
-    $tituloEnc = Get-RoboHtmlEncoded $TituloRelatorio;
+# Coleta de Dados
+$cs    = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue;
+$bios  = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue;
+$bb    = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue;
+$os    = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue;
+$cpus  = @(Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue);
+$mems  = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue);
+$gpus  = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue);
+$disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue);
+$vols  = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' });
+$nets  = @(Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4Address });
 
-    return @"
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>$tituloEnc - Rob&ocirc; LR Tecnologia</title>
-<style>
-    :root {
-        --primary: #0f2942;
-        --accent: #0284c7;
-        --bg: #f1f5f9;
-        --card: #ffffff;
-        --text: #1e293b;
-        --muted: #64748b;
-        --border: #e2e8f0;
-        --ok-bg: #dcfce7; --ok-txt: #166534;
-        --warn-bg: #fef3c7; --warn-txt: #92400e;
-        --crit-bg: #fee2e2; --crit-txt: #991b1b;
-    }
-    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
-    body { background: var(--bg); color: var(--text); margin: 0; padding: 24px; }
-    .container { max-width: 1080px; margin: 0 auto; }
-    .header {
-        background: linear-gradient(135deg, var(--primary) 0%, #1e40af 100%);
-        color: #fff; padding: 22px 28px; border-radius: 12px;
-        display: flex; justify-content: space-between; align-items: center; gap: 20px;
-        box-shadow: 0 4px 14px rgba(15, 41, 66, 0.15);
-    }
-    .header-brand { display: flex; align-items: center; gap: 18px; }
-    .logo-box {
-        background: #ffffff; padding: 8px 12px; border-radius: 10px;
-        display: flex; align-items: center; justify-content: center;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.12);
-    }
-    .logo-box img { max-height: 48px; max-width: 160px; width: auto; height: auto; display: block; object-fit: contain; }
-    .header h1 { margin: 0 0 5px 0; font-size: 20px; letter-spacing: 0.3px; }
-    .header p { margin: 0; font-size: 13px; color: #cbd5e1; }
-    .btn-print {
-        background: rgba(255,255,255,0.15); color: #fff; border: 1px solid rgba(255,255,255,0.3);
-        padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
-        white-space: nowrap;
-    }
-    .btn-print:hover { background: rgba(255,255,255,0.25); }
-    .kpi-grid {
-        display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
-        gap: 16px; margin: 20px 0;
-    }
-    .kpi-card {
-        background: var(--card); padding: 18px 20px; border-radius: 10px;
-        border: 1px solid var(--border); box-shadow: 0 2px 6px rgba(0,0,0,0.03);
-    }
-    .kpi-label { font-size: 12px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
-    .kpi-value { font-size: 21px; font-weight: 700; color: var(--primary); margin-top: 6px; }
-    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
-    .section {
-        background: var(--card); border-radius: 10px; padding: 22px 24px;
-        border: 1px solid var(--border); margin-bottom: 20px;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.03);
-    }
-    .section h2 {
-        margin: 0 0 14px 0; font-size: 16px; color: var(--primary);
-        border-bottom: 2px solid var(--bg); padding-bottom: 10px;
-    }
-    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-    th { text-align: left; padding: 10px 12px; background: #f8fafc; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--border); }
-    td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-    tr:last-child td { border-bottom: none; }
-    .badge { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; display: inline-block; }
-    .badge-ok { background: var(--ok-bg); color: var(--ok-txt); }
-    .badge-warn { background: var(--warn-bg); color: var(--warn-txt); }
-    .badge-crit { background: var(--crit-bg); color: var(--crit-txt); }
-    .cat-pill { background: #e0f2fe; color: #0369a1; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
-    .footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 24px; }
-    @media print {
-        body { background: #fff; padding: 0; }
-        .btn-print { display: none; }
-        .section, .kpi-card { box-shadow: none; }
-    }
-</style>
-</head>
-<body>
-<div class="container">
-    <div class="header">
-        <div class="header-brand">
-            <div class="logo-box">
-                <img src="$logoSrc" alt="LR Tecnologia" onerror="this.parentElement.style.display='none'">
-            </div>
-            <div>
-                <h1>$tituloEnc</h1>
-                <p>$SubtituloRelatorio</p>
-            </div>
-        </div>
-        <button class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button>
+$fabricante = if ($cs.Manufacturer) { $cs.Manufacturer } else { 'N/D' };
+$modelo     = if ($cs.Model) { $cs.Model } else { 'N/D' };
+$serial     = if ($bios.SerialNumber) { $bios.SerialNumber } else { 'N/D' };
+$placaMae   = "$($bb.Manufacturer) $($bb.Product)".Trim();
+$biosVer    = "$($bios.SMBIOSBIOSVersion)".Trim();
+
+$cpuNome    = if ($cpus.Count -gt 0) { $cpus[0].Name.Trim() } else { 'N/D' };
+$cpuCores   = if ($cpus.Count -gt 0) { "$($cpus[0].NumberOfCores) Nucleos / $($cpus[0].NumberOfLogicalProcessors) Threads" } else { 'N/D' };
+
+$ramTotalGB = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1);
+$pentesRamHtml = foreach ($m in $mems) {
+    $cap = [math]::Round($m.Capacity / 1GB, 0);
+    $vel = if ($m.ConfiguredClockSpeed) { "$($m.ConfiguredClockSpeed) MHz" } else { "$($m.Speed) MHz" };
+    "<tr><td>$(Get-HtmlEnc $m.DeviceLocator)</td><td>${cap} GB</td><td>$vel</td><td>$(Get-HtmlEnc $m.Manufacturer)</td><td>$(Get-HtmlEnc $m.PartNumber)</td></tr>";
+}
+
+$discosHtml = foreach ($d in $disks) {
+    $tam = [math]::Round($d.Size / 1GB, 0);
+    $saudeBadge = if ($d.HealthStatus -eq 'Healthy') { "<span class='badge badge-ok'>Saud&aacute;vel</span>" } else { "<span class='badge badge-crit'>$(Get-HtmlEnc $d.HealthStatus)</span>" };
+    "<tr><td><strong>$(Get-HtmlEnc $d.FriendlyName)</strong></td><td>$(Get-HtmlEnc $d.MediaType) ($(Get-HtmlEnc $d.BusType))</td><td>${tam} GB</td><td>$saudeBadge</td></tr>";
+}
+
+$volsHtml = foreach ($v in $vols) {
+    $tot = [math]::Round($v.Size / 1GB, 1);
+    $liv = [math]::Round($v.SizeRemaining / 1GB, 1);
+    $pct = if ($v.Size -gt 0) { [math]::Round(($v.SizeRemaining / $v.Size) * 100, 1) } else { 0 };
+    "<tr><td><strong>$($v.DriveLetter):</strong></td><td>$(Get-HtmlEnc $v.FileSystemLabel)</td><td>${tot} GB</td><td>${liv} GB ($pct% livre)</td></tr>";
+}
+
+$gpuNome = ($gpus | ForEach-Object { $_.Name }) -join ' | ';
+$redeHtml = foreach ($n in $nets) {
+    $ip  = ($n.IPv4Address.IPAddress) -join ', ';
+    $gw  = ($n.IPv4DefaultGateway.NextHop) -join ', ';
+    $mac = $n.NetAdapter.MacAddress;
+    "<tr><td><strong>$(Get-HtmlEnc $n.InterfaceAlias)</strong></td><td>$(Get-HtmlEnc $ip)</td><td>$(Get-HtmlEnc $gw)</td><td>$(Get-HtmlEnc $mac)</td></tr>";
+}
+
+# Softwares Instalados (Registro 64 e 32 bits)
+$regPaths = @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+);
+$softwares = @(Get-ItemProperty $regPaths -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -and -not $_.SystemComponent } |
+    Select-Object DisplayName, DisplayVersion, Publisher |
+    Sort-Object DisplayName -Unique);
+
+$softHtml = foreach ($s in $softwares) {
+    "<tr><td><strong>$(Get-HtmlEnc $s.DisplayName)</strong></td><td>$(Get-HtmlEnc $s.DisplayVersion)</td><td>$(Get-HtmlEnc $s.Publisher)</td></tr>";
+}
+
+# Montagem HTML
+$dataFmt = Get-Date -Format 'dd/MM/yyyy HH:mm:ss';
+$arquivoHtml = Join-Path $PastaRelatorios "Robo-LR-Inventario-$env:COMPUTERNAME-$(Get-Date -Format 'yyyyMMdd-HHmmss').html";
+
+$kpiHtml = @"
+    <div class="kpi-card">
+        <div class="kpi-label">Equipamento / Serial</div>
+        <div class="kpi-value">$(Get-HtmlEnc $env:COMPUTERNAME)</div>
+        <div class="kpi-sub">S/N: $(Get-HtmlEnc $serial)</div>
     </div>
-
-    <div class="kpi-grid">
-        $KpiHtml
+    <div class="kpi-card">
+        <div class="kpi-label">Processador</div>
+        <div class="kpi-value">$cpuCores</div>
+        <div class="kpi-sub">$(Get-HtmlEnc $cpuNome)</div>
     </div>
-
-    $CorpoHtml
-
-    <div class="footer">
-        Rob&ocirc; LR Tecnologia &bull; Automa&ccedil;&atilde;o e Suporte Inteligente<br>
-        $RodapeExtra
+    <div class="kpi-card">
+        <div class="kpi-label">Mem&oacute;ria RAM</div>
+        <div class="kpi-value">$ramTotalGB GB</div>
+        <div class="kpi-sub">$($mems.Count) m&oacute;dulo(s) instalado(s)</div>
     </div>
-</div>
-</body>
-</html>
+    <div class="kpi-card">
+        <div class="kpi-label">Sistema Operacional</div>
+        <div class="kpi-value">Build $($os.BuildNumber)</div>
+        <div class="kpi-sub">$(Get-HtmlEnc $os.Caption)</div>
+    </div>
 "@;
+
+$corpoHtml = @"
+    <div class="section">
+        <h2>1. Identifica&ccedil;&atilde;o Geral &amp; Placa-M&atilde;e</h2>
+        <table>
+            <tbody>
+                <tr><td style="width:220px;"><strong>Fabricante / Modelo</strong></td><td>$(Get-HtmlEnc "$fabricante - $modelo")</td></tr>
+                <tr><td><strong>N&uacute;mero de S&eacute;rie (Service Tag)</strong></td><td>$(Get-HtmlEnc $serial)</td></tr>
+                <tr><td><strong>Placa-M&atilde;e / BIOS</strong></td><td>$(Get-HtmlEnc "$placaMae (BIOS: $biosVer)")</td></tr>
+                <tr><td><strong>Dom&iacute;nio / Grupo de Trabalho</strong></td><td>$(Get-HtmlEnc $cs.Domain) &bull; Usu&aacute;rio logado: $(Get-HtmlEnc $env:USERNAME)</td></tr>
+                <tr><td><strong>Placa de V&iacute;deo (GPU)</strong></td><td>$(Get-HtmlEnc $gpuNome)</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>2. Mem&oacute;ria RAM Instalada (Slots F&iacute;sicos)</h2>
+        <table>
+            <thead><tr><th>Slot</th><th>Capacidade</th><th>Frequ&ecirc;ncia</th><th>Fabricante</th><th>Part Number</th></tr></thead>
+            <tbody>$($pentesRamHtml -join "`n")</tbody>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>3. Unidades de Armazenamento &amp; Parti&ccedil;&otilde;es</h2>
+        <table>
+            <thead><tr><th>Unidade F&iacute;sica</th><th>Tecnologia / Barramento</th><th>Capacidade</th><th>Sa&uacute;de</th></tr></thead>
+            <tbody>$($discosHtml -join "`n")</tbody>
+        </table>
+        <br>
+        <table>
+            <thead><tr><th>Volume</th><th>R&oacute;tulo</th><th>Tamanho Total</th><th>Espa&ccedil;o Dispon&iacute;vel</th></tr></thead>
+            <tbody>$($volsHtml -join "`n")</tbody>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>4. Interfaces de Rede Ativas</h2>
+        <table>
+            <thead><tr><th>Adaptador</th><th>Endere&ccedil;o IPv4</th><th>Gateway</th><th>Endere&ccedil;o MAC</th></tr></thead>
+            <tbody>$($redeHtml -join "`n")</tbody>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>5. Softwares Instalados ($($softwares.Count) programas)</h2>
+        <table>
+            <thead><tr><th>Programa</th><th style="width:150px;">Vers&atilde;o</th><th style="width:260px;">Fabricante</th></tr></thead>
+            <tbody>$($softHtml -join "`n")</tbody>
+        </table>
+    </div>
+"@;
+
+if (Get-Command Get-RoboHtmlShell -ErrorAction SilentlyContinue) {
+    $htmlFinal = Get-RoboHtmlShell `
+        -TituloRelatorio "ROBÔ LR TECNOLOGIA • FICHA TÉCNICA E INVENTÁRIO" `
+        -SubtituloRelatorio "Ativo: <strong>$(Get-HtmlEnc $env:COMPUTERNAME)</strong> &bull; Coletado em: $dataFmt" `
+        -KpiHtml $kpiHtml `
+        -CorpoHtml $corpoHtml `
+        -RodapeExtra "Rob&ocirc; LR Tecnologia &bull; M&oacute;dulo de Invent&aacute;rio v$Versao";
+} else {
+    $logoSrc = Get-LogoUri;
+    $htmlFinal = @"
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Invent&aacute;rio - $(Get-HtmlEnc $env:COMPUTERNAME)</title>
+<style>
+body{font-family:'Segoe UI',sans-serif;background:#f1f5f9;color:#1e293b;margin:0;padding:24px}
+.container{max-width:1080px;margin:0 auto}
+.header{background:linear-gradient(135deg,#0f2942 0%,#1e40af 100%);color:#fff;padding:22px 28px;border-radius:12px;display:flex;justify-content:space-between;align-items:center}
+.header-brand{display:flex;align-items:center;gap:18px}
+.logo-box{background:#fff;padding:8px 12px;border-radius:10px}
+.logo-box img{max-height:48px;max-width:160px;display:block}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:16px;margin:20px 0}
+.kpi-card,.section{background:#fff;padding:20px;border-radius:10px;border:1px solid #e2e8f0;margin-bottom:18px}
+.kpi-label{font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase}
+.kpi-value{font-size:21px;font-weight:700;color:#0f2942;margin-top:6px}
+.kpi-sub{font-size:12px;color:#64748b;margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;padding:10px;background:#f8fafc;color:#64748b;border-bottom:1px solid #e2e8f0}
+td{padding:10px;border-bottom:1px solid #e2e8f0}
+.badge-ok{background:#dcfce7;color:#166534;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700}
+.badge-crit{background:#fee2e2;color:#991b1b;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700}
+.btn-print{background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);padding:9px 16px;border-radius:8px;cursor:pointer}
+.footer{text-align:center;font-size:12px;color:#64748b;margin-top:24px}
+@media print{.btn-print{display:none}}
+</style></head><body><div class="container">
+<div class="header"><div class="header-brand"><div class="logo-box"><img src="$logoSrc" alt="LR Tecnologia"></div>
+<div><h1>ROB&Ocirc; LR TECNOLOGIA &bull; FICHA T&Eacute;CNICA E INVENT&Aacute;RIO</h1><p>Ativo: <strong>$(Get-HtmlEnc $env:COMPUTERNAME)</strong> &bull; Coletado em: $dataFmt</p></div></div>
+<button class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button></div>
+<div class="kpi-grid">$kpiHtml</div>$corpoHtml
+<div class="footer">Rob&ocirc; LR Tecnologia &bull; M&oacute;dulo de Invent&aacute;rio v$Versao</div>
+</div></body></html>
+"@;
+}
+
+Set-Content -LiteralPath $arquivoHtml -Value $htmlFinal -Encoding UTF8;
+Write-Host "Ficha Tecnica HTML salva em: $arquivoHtml" -ForegroundColor Green;
+
+if (-not $NaoAbrirRelatorio -and (Test-Path -LiteralPath $arquivoHtml)) {
+    try { Start-Process -FilePath $arquivoHtml; } catch {}
+}
+
+if (-not $SemPausaFinal) {
+    Write-Host '';
+    Write-Host 'Pressione qualquer tecla para voltar...' -ForegroundColor DarkGray;
+    try { [void][Console]::ReadKey($true); } catch {}
 }
