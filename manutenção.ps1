@@ -1,7 +1,7 @@
 # ============================================================
 # SEATTLE - LR TECNOLOGIA
 # Modulo: Diagnostico Primario & Manutencao Inteligente (Autonomo)
-# Versao 4.0.0
+# Versao 4.1.1
 #
 # Fluxo em 2 Fases (Zero-Interacao):
 # - FASE 1 (Diagnostico): Analisa HDD vs SSD, espaco livre, RAM instalada/uso,
@@ -9,6 +9,8 @@
 # - FASE 2 (Manutencao): Aplica backup/rollback, desativa UAC, remove OneDrive
 #   e bloatwares, destrava CPU/RAM, ajusta servicos conforme o hardware,
 #   limpa caches e otimiza disco/rede.
+# - FASE 3 (Relatorio): Exibe resumo no console e gera Laudo Visual HTML
+#   com a logomarca oficial da LR Tecnologia.
 #
 # Uso opcional para desfazer tudo: .\manutenção.ps1 -Reverter
 # ============================================================
@@ -16,18 +18,21 @@
 [CmdletBinding()]
 param(
     [switch]$Reverter,
-    [switch]$SemPausaFinal
+    [switch]$SemPausaFinal,
+    [switch]$NaoAbrirRelatorio
 )
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
-$Versao = '4.0.0'
+$Versao = '4.1.1'
+$LogoUrlGitHub = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png'
 
-$PastaBase    = Join-Path $env:ProgramData 'LR Tecnologia\Seattle\Manutencao'
-$PastaLogs    = Join-Path $PastaBase 'Logs'
-$PastaBackups = Join-Path $PastaBase 'Backups'
+$PastaBase       = Join-Path $env:ProgramData 'LR Tecnologia\Seattle\Manutencao'
+$PastaLogs       = Join-Path $PastaBase 'Logs'
+$PastaBackups    = Join-Path $PastaBase 'Backups'
+$PastaRelatorios = Join-Path $PastaBase 'Relatorios'
 
-foreach ($Pasta in @($PastaBase, $PastaLogs, $PastaBackups)) {
+foreach ($Pasta in @($PastaBase, $PastaLogs, $PastaBackups, $PastaRelatorios)) {
     try {
         if (-not (Test-Path -LiteralPath $Pasta)) {
             New-Item -Path $Pasta -ItemType Directory -Force | Out-Null
@@ -65,6 +70,26 @@ function Format-ByteSize {
     if ($Bytes -ge 1MB) { return ('{0:N2} MB' -f ($Bytes / 1MB)) }
     if ($Bytes -ge 1KB) { return ('{0:N2} KB' -f ($Bytes / 1KB)) }
     return "$Bytes bytes"
+}
+
+function Get-HtmlEncoded {
+    param([string]$Texto)
+    if ([string]::IsNullOrEmpty($Texto)) { return '' }
+    return [System.Net.WebUtility]::HtmlEncode($Texto)
+}
+
+function Get-LogoDataUri {
+    param([string]$Url)
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $wc = New-Object System.Net.WebClient
+        $bytes = $wc.DownloadData($Url)
+        if ($bytes -and $bytes.Length -gt 0) {
+            $b64 = [Convert]::ToBase64String($bytes)
+            return "data:image/png;base64,$b64"
+        }
+    } catch {}
+    return $Url
 }
 
 function Get-FolderSize {
@@ -234,7 +259,7 @@ if ($espacoLivrePct -lt 10) {
 $ramTotalKB = [long]8388608
 $ramLivreKB = [long]4194304
 try {
-    $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory -ErrorAction SilentlyContinue
+    $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory,LastBootUpTime -ErrorAction SilentlyContinue
     if ($osInfo) {
         $ramTotalKB = [long]$osInfo.TotalVisibleMemorySize
         $ramLivreKB = [long]$osInfo.FreePhysicalMemory
@@ -284,6 +309,8 @@ if ($cpuCargaPct -ge 80) {
 
 if ($uptimeDias -ge 7) {
     Add-DiagItem -Severidade 'ATENCAO' -Item "Tempo Ligado ($uptimeDias dias)" -Detalhes 'Computador ha muito tempo sem reiniciar (acumulo de cache/kernel).'
+} else {
+    Add-DiagItem -Severidade 'OK' -Item "Tempo Ligado ($uptimeDias dias)" -Detalhes 'Tempo de atividade dentro do recomendado.'
 }
 
 # 1.5 Top Processos Consumidores de RAM e CPU
@@ -386,7 +413,7 @@ try {
     if ($null -ne $uacVal) { $uacOriginal = [int]$uacVal }
 } catch {}
 
-# Define lista de servicos conforme o diagnostico de hardware (HDD ou pouca RAM ganha alivio extra de I/O)
+# Define lista de servicos conforme o diagnostico de hardware
 $servicosAlvo = @(
     'Fax', 'MapsBroker', 'RetailDemo', 'DiagTrack', 'dmwappushservice',
     'WerSvc', 'RemoteRegistry', 'XpsSvc', 'WalletService', 'lfsvc'
@@ -603,7 +630,7 @@ if ($isAdmin) {
     }
     if ($servicosAjustadosLista.Count -gt 0) {
         $perfilSvc = if ($isHddMecanico -or $poucaRam) { 'Perfil HDD/RAM Baixa' } else { 'Perfil Padrao' }
-        Add-RelatorioItem -Categoria 'Servicos' -Modificacao "Servicos em Manual ($perfilSvc)" -Status "$($servicosAjustadosLista.Count) ajustados"
+        Add-RelatorioItem -Categoria 'Servicos' -Modificacao "Servicos em Manual ($perfilSvc): $($servicosAjustadosLista -join ', ')" -Status "$($servicosAjustadosLista.Count) ajustados"
     }
 }
 
@@ -733,11 +760,218 @@ if ($isAdmin) {
 }
 
 # ------------------------------------------------------------
-# RELATORIO FINAL DE MODIFICACOES REALIZADAS
+# GERACAO DO RELATORIO VISUAL EM HTML (COM LOGOMARCA LR TECNOLOGIA)
 # ------------------------------------------------------------
 $fim = Get-Date
 $duracao = [math]::Round(($fim - $inicio).TotalSeconds, 1)
+$dataRelatorioFmt = Get-Date -Format 'dd/MM/yyyy HH:mm:ss'
+$arquivoHtml = Join-Path $PastaRelatorios "Seattle-Manutencao-$env:COMPUTERNAME-$(Get-Date -Format 'yyyyMMdd-HHmmss').html"
+$logoSrc = Get-LogoDataUri -Url $LogoUrlGitHub
 
+$criticosCount = @($diagnosticoItens | Where-Object { $_.Severidade -eq 'CRITICO' }).Count
+$atencaoCount  = @($diagnosticoItens | Where-Object { $_.Severidade -eq 'ATENCAO' }).Count
+
+$linhasDiagHtml = foreach ($d in $diagnosticoItens) {
+    $badgeClass = switch ($d.Severidade) {
+        'CRITICO' { 'badge-crit' }
+        'ATENCAO' { 'badge-warn' }
+        default   { 'badge-ok' }
+    }
+    "<tr><td><span class='badge $badgeClass'>$(Get-HtmlEncoded $d.Severidade)</span></td><td><strong>$(Get-HtmlEncoded $d.Item)</strong></td><td>$(Get-HtmlEncoded $d.Detalhes)</td></tr>"
+}
+
+$linhasModHtml = foreach ($reg in $relatorioModificacoes) {
+    "<tr><td><span class='cat-pill'>$(Get-HtmlEncoded $reg.Categoria)</span></td><td>$(Get-HtmlEncoded $reg.Modificacao)</td><td><strong class='status-ok'>$(Get-HtmlEncoded $reg.Status)</strong></td></tr>"
+}
+
+$alertaHardwareHtml = ''
+if ($isHddMecanico -or $ramTotalGB -le 4.2) {
+    $alertaHardwareHtml = @"
+    <div class='alert-hardware'>
+        <strong>&#9888; RECOMENDA&Ccedil;&Atilde;O T&Eacute;CNICA DE HARDWARE:</strong>
+        Foi identificado um gargalo f&iacute;sico neste equipamento (<strong>$(Get-HtmlEncoded $tipoDiscoPrincipal)</strong> / <strong>$ramTotalGB GB RAM</strong>).
+        Mesmo com todas as otimiza&ccedil;&otilde;es de software aplicadas, recomenda-se o upgrade f&iacute;sico (SSD e/ou expans&atilde;o de mem&oacute;ria RAM) para desempenho definitivo.
+    </div>
+"@
+}
+
+$htmlContent = @"
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Relat&oacute;rio de Manuten&ccedil;&atilde;o - $(Get-HtmlEncoded $env:COMPUTERNAME)</title>
+<style>
+    :root {
+        --primary: #0f2942;
+        --accent: #0284c7;
+        --bg: #f1f5f9;
+        --card: #ffffff;
+        --text: #1e293b;
+        --muted: #64748b;
+        --border: #e2e8f0;
+        --ok-bg: #dcfce7; --ok-txt: #166534;
+        --warn-bg: #fef3c7; --warn-txt: #92400e;
+        --crit-bg: #fee2e2; --crit-txt: #991b1b;
+    }
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); margin: 0; padding: 24px; }
+    .container { max-width: 1050px; margin: 0 auto; }
+    .header {
+        background: linear-gradient(135deg, var(--primary) 0%, #1e40af 100%);
+        color: #fff; padding: 22px 28px; border-radius: 12px;
+        display: flex; justify-content: space-between; align-items: center; gap: 20px;
+        box-shadow: 0 4px 14px rgba(15, 41, 66, 0.15);
+    }
+    .header-brand { display: flex; align-items: center; gap: 18px; }
+    .logo-box {
+        background: #ffffff; padding: 8px 12px; border-radius: 10px;
+        display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    }
+    .logo-box img { max-height: 48px; max-width: 160px; width: auto; height: auto; display: block; object-fit: contain; }
+    .header h1 { margin: 0 0 5px 0; font-size: 20px; letter-spacing: 0.3px; }
+    .header p { margin: 0; font-size: 13px; color: #cbd5e1; }
+    .btn-print {
+        background: rgba(255,255,255,0.15); color: #fff; border: 1px solid rgba(255,255,255,0.3);
+        padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+        white-space: nowrap;
+    }
+    .btn-print:hover { background: rgba(255,255,255,0.25); }
+    .kpi-grid {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+        gap: 16px; margin: 20px 0;
+    }
+    .kpi-card {
+        background: var(--card); padding: 18px 20px; border-radius: 10px;
+        border: 1px solid var(--border); box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+    }
+    .kpi-label { font-size: 12px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+    .kpi-value { font-size: 22px; font-weight: 700; color: var(--primary); margin-top: 6px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .section {
+        background: var(--card); border-radius: 10px; padding: 22px 24px;
+        border: 1px solid var(--border); margin-bottom: 20px;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+    }
+    .section h2 {
+        margin: 0 0 14px 0; font-size: 16px; color: var(--primary);
+        border-bottom: 2px solid var(--bg); padding-bottom: 10px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th { text-align: left; padding: 10px 12px; background: #f8fafc; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--border); }
+    td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    .badge { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; display: inline-block; }
+    .badge-ok { background: var(--ok-bg); color: var(--ok-txt); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-txt); }
+    .badge-crit { background: var(--crit-bg); color: var(--crit-txt); }
+    .cat-pill { background: #e0f2fe; color: #0369a1; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+    .status-ok { color: #15803d; }
+    .proc-box {
+        background: #f8fafc; border: 1px solid var(--border); border-radius: 8px;
+        padding: 12px 16px; margin-top: 14px; font-size: 13px; line-height: 1.6;
+    }
+    .alert-hardware {
+        background: var(--crit-bg); border-left: 5px solid #dc2626; color: var(--crit-txt);
+        padding: 16px 20px; border-radius: 8px; margin-bottom: 20px; font-size: 14px; line-height: 1.5;
+    }
+    .footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 24px; }
+    @media print {
+        body { background: #fff; padding: 0; }
+        .btn-print { display: none; }
+        .section, .kpi-card { box-shadow: none; }
+    }
+</style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <div class="header-brand">
+            <div class="logo-box">
+                <img src="$logoSrc" alt="LR Tecnologia" onerror="this.parentElement.style.display='none'">
+            </div>
+            <div>
+                <h1>SEATTLE &bull; LAUDO DE DIAGN&Oacute;STICO E MANUTEN&Ccedil;&Atilde;O</h1>
+                <p>LR Tecnologia &bull; Equipamento: <strong>$(Get-HtmlEncoded $env:COMPUTERNAME)</strong> &bull; Usu&aacute;rio: <strong>$(Get-HtmlEncoded $env:USERNAME)</strong> &bull; Data: $dataRelatorioFmt</p>
+            </div>
+        </div>
+        <button class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button>
+    </div>
+
+    <div class="kpi-grid">
+        <div class="kpi-card">
+            <div class="kpi-label">Espa&ccedil;o Recuperado</div>
+            <div class="kpi-value">$(Format-ByteSize $totalEspacoLiberado)</div>
+            <div class="kpi-sub">Tempor&aacute;rios, Update &amp; Caches</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Perfil de Hardware</div>
+            <div class="kpi-value">$tipoEquipamento</div>
+            <div class="kpi-sub">$(Get-HtmlEncoded $tipoDiscoPrincipal) &bull; $ramTotalGB GB RAM</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Diagn&oacute;stico Inicial</div>
+            <div class="kpi-value">$criticosCount Cr&iacute;tico(s) / $atencaoCount Aten&ccedil;&atilde;o</div>
+            <div class="kpi-sub">Uptime registrado: ${uptimeDias} dia(s)</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Otimiza&ccedil;&otilde;es Aplicadas</div>
+            <div class="kpi-value">$($relatorioModificacoes.Count) A&ccedil;&otilde;es</div>
+            <div class="kpi-sub">Conclu&iacute;do em ${duracao}s</div>
+        </div>
+    </div>
+
+    $alertaHardwareHtml
+
+    <div class="section">
+        <h2>1. Diagn&oacute;stico Prim&aacute;rio de Performance (Antes da Manuten&ccedil;&atilde;o)</h2>
+        <table>
+            <thead>
+                <tr><th style="width:110px;">Status</th><th style="width:260px;">Componente / Indicador</th><th>An&aacute;lise T&eacute;cnica</th></tr>
+            </thead>
+            <tbody>
+                $($linhasDiagHtml -join "`n")
+            </tbody>
+        </table>
+        <div class="proc-box">
+            <strong>Maiores consumidores de Mem&oacute;ria RAM:</strong> $(Get-HtmlEncoded $topRamTexto)<br>
+            <strong>Processos com maior tempo de CPU:</strong> $(Get-HtmlEncoded $topCpuTexto)
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>2. Modifica&ccedil;&otilde;es e Otimiza&ccedil;&otilde;es Executadas</h2>
+        <table>
+            <thead>
+                <tr><th style="width:160px;">Categoria</th><th>A&ccedil;&atilde;o Executada</th><th style="width:190px;">Resultado</th></tr>
+            </thead>
+            <tbody>
+                $($linhasModHtml -join "`n")
+            </tbody>
+        </table>
+    </div>
+
+    <div class="footer">
+        Seattle Maintenance Engine v$Versao &bull; LR Tecnologia<br>
+        Log t&eacute;cnico: $(Get-HtmlEncoded $ArquivoLog) &bull; Revers&atilde;o: $(Get-HtmlEncoded $ScriptReversao)
+    </div>
+</div>
+</body>
+</html>
+"@
+
+try {
+    Set-Content -LiteralPath $arquivoHtml -Value $htmlContent -Encoding UTF8 -ErrorAction Stop
+    Write-Log "Relatorio HTML gerado: $arquivoHtml"
+} catch {
+    Write-Log "Falha ao salvar relatorio HTML: $($_.Exception.Message)"
+}
+
+# ------------------------------------------------------------
+# RELATORIO FINAL NO CONSOLE
+# ------------------------------------------------------------
 Write-Host ''
 Write-Host '================================================================================' -ForegroundColor Green
 Write-Host "            RELATORIO DE MODIFICACOES - SEATTLE MANUTENCAO v$Versao" -ForegroundColor Green
@@ -755,6 +989,7 @@ foreach ($reg in $relatorioModificacoes) {
 
 Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
 Write-Host " ESPACO TOTAL RECUPERADO : $(Format-ByteSize $totalEspacoLiberado)" -ForegroundColor Cyan
+Write-Host " RELATORIO VISUAL HTML   : $arquivoHtml" -ForegroundColor Cyan
 Write-Host " LOG COMPLETO            : $ArquivoLog" -ForegroundColor Gray
 Write-Host " SCRIPT DE REVERSAO      : $ScriptReversao" -ForegroundColor Gray
 Write-Host '================================================================================' -ForegroundColor Green
@@ -766,6 +1001,10 @@ if ($isHddMecanico -or $ramTotalGB -le 4.2) {
 Write-Host 'Recomendacao: Reinicie o computador para consolidar UAC, kernel e servicos.' -ForegroundColor Yellow
 
 Write-Log "Manutencao v$Versao concluida em ${duracao}s. Espaco total recuperado: $(Format-ByteSize $totalEspacoLiberado)."
+
+if (-not $NaoAbrirRelatorio -and (Test-Path -LiteralPath $arquivoHtml)) {
+    try { Start-Process -FilePath $arquivoHtml } catch {}
+}
 
 if (-not $SemPausaFinal) {
     Write-Host ''
