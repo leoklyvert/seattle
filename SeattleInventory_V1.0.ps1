@@ -1,7 +1,7 @@
 # ============================================================
 # ROBO LR TECNOLOGIA
 # Modulo: Diagnostico de Bancada, SMART & Auditoria de Ativos
-# Versao 2.3.0 (Modo Somente Leitura + Plano de Correcao + JSON)
+# Versao 2.3.1 (Compatibilidade Total: Home, Pro, LTSC e Server)
 # ============================================================
 
 [CmdletBinding()]
@@ -12,24 +12,21 @@ param(
 )
 
 $ErrorActionPreference = 'Continue';
-$ProgressPreference = 'SilentlyContinue';
-$Versao = '2.3.0';
+$ProgressPreference = 'SilentlyContinue';$Versao = '2.3.1';
 $LogoUrlFallback = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png';
 
-$PastaBase = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Inventario';
-$PastaRelatorios = if (-not [string]::IsNullOrWhiteSpace($OutputDirectory)) {
-    $OutputDirectory
+$PastaBase = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Inventario';$PastaRelatorios = if (-not [string]::IsNullOrWhiteSpace($OutputDirectory)) {$OutputDirectory
 } else {
     Join-Path $PastaBase 'Relatorios'
 };
 
-foreach ($p in @($PastaBase, $PastaRelatorios)) {
-    if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -ItemType Directory -Force | Out-Null; }
+foreach ($p in @($PastaBase,$PastaRelatorios)) {
+    if (-not (Test-Path -LiteralPath $p)) { New-Item -Path$p -ItemType Directory -Force | Out-Null; }
 }
 
 # Importa biblioteca visual Robo-UI.ps1 se existir na mesma pasta
-$UiLibPath = Join-Path $PSScriptRoot 'Robo-UI.ps1';
-if (Test-Path -LiteralPath $UiLibPath) { . $UiLibPath; }
+$UiLibPath = Join-Path$PSScriptRoot 'Robo-UI.ps1';
+if (Test-Path -LiteralPath $UiLibPath) { .$UiLibPath; }
 
 function Get-HtmlEnc {
     param([string]$T)
@@ -43,15 +40,15 @@ function Get-LogoUri {
     }
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;
-        $resp = Invoke-WebRequest -Uri $LogoUrlFallback -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop;
-        if ($resp.Content -and $resp.Content.Length -gt 0) {
+        $resp = Invoke-WebRequest -Uri$LogoUrlFallback -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop;
+        if ($resp.Content -and$resp.Content.Length -gt 0) {
             return "data:image/png;base64,$([Convert]::ToBase64String($resp.Content))";
         }
     } catch {}
     return $LogoUrlFallback;
 }
 
-# Verifica privilegio de Administrador (necessario para SMART completo e logs de sistema)
+# Verifica privilegio de Administrador
 $ehAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);
 
 Clear-Host;
@@ -77,8 +74,7 @@ function Add-Achado {
         [string]$CausaRaiz,
         [string]$CorrecaoSugerida
     )
-    $script:scoreGeral = [math]::Max(0, ($script:scoreGeral - $Penalidade));
-    $script:achadosOcultos.Add([PSCustomObject]@{
+    $script:scoreGeral = [math]::Max(0, ($script:scoreGeral - $Penalidade));$script:achadosOcultos.Add([PSCustomObject]@{
         Categoria        = $Categoria
         Severidade       = $Severidade
         Penalidade       = $Penalidade
@@ -96,31 +92,26 @@ $bios     = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue;
 $bb       = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue;
 $os       = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue;
 $encl     = @(Get-CimInstance Win32_SystemEnclosure -ErrorAction SilentlyContinue);
-$cpus     = @(Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue);
-$mems     = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue);
-$gpus     = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue);
-$baterias = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue);
+$cpus     = @(Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue);$mems     = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue);
+$gpus     = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue);$baterias = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue);
 
 $chassisTypes = @();
-foreach ($e in $encl) { if ($e.ChassisTypes) { $chassisTypes += $e.ChassisTypes; } }
-$tiposNotebook = @(8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32);
-$ehNotebook = $false;
-foreach ($ct in $chassisTypes) {
-    if ($tiposNotebook -contains [int]$ct) { $ehNotebook = $true; break; }
+foreach ($e in$encl) { if ($e.ChassisTypes) {$chassisTypes += $e.ChassisTypes; } }$tiposNotebook = @(8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32);
+$ehNotebook =$false;
+foreach ($ct in$chassisTypes) {
+    if ($tiposNotebook -contains [int]$ct) { $ehNotebook =$true; break; }
 }
-if ($baterias.Count -gt 0) { $ehNotebook = $true; }
+if ($baterias.Count -gt 0) { $ehNotebook =$true; }
 $tipoEquipamento = if ($ehNotebook) { 'Notebook / Portatil' } else { 'Desktop / Workstation' };
 
-$fabricante = if ($cs.Manufacturer) { $cs.Manufacturer } else { 'N/D' };
-$modelo     = if ($cs.Model) { $cs.Model } else { 'N/D' };
-$serial     = if ($bios.SerialNumber) { $bios.SerialNumber } else { 'N/D' };
-$placaMae   = "$($bb.Manufacturer) $($bb.Product)".Trim();
+$fabricante = if ($cs.Manufacturer) { $cs.Manufacturer } else { 'N/D' };$modelo     = if ($cs.Model) {$cs.Model } else { 'N/D' };
+$serial     = if ($bios.SerialNumber) { $bios.SerialNumber } else { 'N/D' };$placaMae   = "$($bb.Manufacturer) $($bb.Product)".Trim();
 $biosVer    = "$($bios.SMBIOSBIOSVersion)".Trim();
 
 # Tempo ligado (Uptime)
 $uptimeTexto = 'N/D';
 if ($os.LastBootUpTime) {
-    $span = (Get-Date) - $os.LastBootUpTime;
+    $span = (Get-Date) -$os.LastBootUpTime;
     $uptimeTexto = "$($span.Days)d $($span.Hours)h $($span.Minutes)m";
     if ($span.TotalDays -ge 15) {
         Add-Achado -Categoria 'Sistema' -Severidade 'Alerta' -Penalidade 5 `
@@ -174,7 +165,7 @@ if ($ramTotalGB -lt 8) {
         -CausaRaiz "Windows 10/11 com navegadores modernos consome acima de 6 GB facilmente, forcando uso intenso de arquivo de paginacao no disco." `
         -CorrecaoSugerida "Recomendar upgrade de memoria para no minimo 8 GB (ideal 16 GB) respeitando a frequencia suportada pela placa-mae.";
 }
-if ($mems.Count -eq 1 -and $ramTotalGB -ge 8) {
+if ($mems.Count -eq 1 -and$ramTotalGB -ge 8) {
     Add-Achado -Categoria 'Memoria RAM' -Severidade 'Otimizacao' -Penalidade 4 `
         -Titulo "Memoria operando em Single-Channel (apenas 1 pente instalado)" `
         -CausaRaiz "Com apenas um modulo instalado, o controlador opera em 64 bits em vez de 128 bits, reduzindo ate 30% do desempenho grafico integrado." `
@@ -204,10 +195,9 @@ if ($ehNotebook) {
             $badgeBat = "<span class='badge badge-crit'>Cr&iacute;tica ($saudeBatPct% da capacidade)</span>";
             Add-Achado -Categoria 'Bateria' -Severidade 'Critico' -Penalidade 15 `
                 -Titulo "Bateria do notebook severamente degradada ($saudeBatPct%)" `
-                -CausaRaiz "Celulas de litio desgastadas (retenção de apenas $capAtual mWh de $capProjeto mWh originais)." `
+                -CausaRaiz "Celulas de litio desgastadas (retencao de apenas $capAtual mWh de $capProjeto mWh originais)." `
                 -CorrecaoSugerida "Inspecionar fisicamente se ha estufamento (risco a carcaca/touchpad) e orcar substituicao por bateria nova.";
-        } elseif ($saudeBatPct -lt 75) {
-            $badgeBat = "<span class='badge badge-warn'>Desgaste Moderado ($saudeBatPct% da capacidade)</span>";
+        } elseif ($saudeBatPct -lt 75) {$badgeBat = "<span class='badge badge-warn'>Desgaste Moderado ($saudeBatPct% da capacidade)</span>";
             Add-Achado -Categoria 'Bateria' -Severidade 'Alerta' -Penalidade 7 `
                 -Titulo "Desgaste moderado na bateria ($saudeBatPct%)" `
                 -CausaRaiz "Perda natural de capacidade de carga apos ciclos de uso ($capAtual / $capProjeto mWh)." `
@@ -227,33 +217,31 @@ if ($ehNotebook) {
     }
 }
 
-$gpuNome = ($gpus | ForEach-Object { $_.Name }) -join ' | ';
+$gpuNome = ($gpus \vert{} ForEach-Object {$_.Name }) -join ' | ';
 
 # ============================================================
 # 2. Saude Avancada de SSD / HDD (Padrao CrystalDiskInfo)
 # ============================================================
 Write-Host '[2/6] Executando auditoria SMART de SSD/HDD (Padrao CrystalDiskInfo)...' -ForegroundColor Yellow;
 
-$disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue);
-$vols  = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' });
-$smartPredict = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue);
+$disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue);$vols  = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and$_.DriveType -eq 'Fixed' });
+$smartPredict = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue);$temCmdStorageRel = [bool](Get-Command Get-StorageReliabilityCounter -ErrorAction SilentlyContinue);
 
-$temSsdNoSistema = $false;
-$discosHtml = foreach ($d in $disks) {
-    if ($d.MediaType -eq 'SSD') { $temSsdNoSistema = $true; }
+$temSsdNoSistema =$false;
+$discosHtml = foreach ($d in$disks) {
+    if ($d.MediaType -eq 'SSD') { $temSsdNoSistema =$true; }
     $tam = [math]::Round($d.Size / 1GB, 0);
-    $rel = $d | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue;
+    $rel = if ($temCmdStorageRel) { $d \vert{} Get-StorageReliabilityCounter -ErrorAction SilentlyContinue } else {$null };
 
     $vidaRestanteTexto = 'N/D';
-    $vidaRestantePct   = $null;
-    if ($rel -and $null -ne $rel.Wear -and $rel.Wear -ge 0 -and $rel.Wear -le 100) {
+    $vidaRestantePct   =$null;
+    if ($rel -and $null -ne$rel.Wear -and $rel.Wear -ge 0 -and$rel.Wear -le 100) {
         $vidaRestantePct = 100 - [int]$rel.Wear;
         $vidaRestanteTexto = "$vidaRestantePct% restante";
     }
 
     $tempDiscoTexto = 'N/D';
-    if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) {
-        $tempDiscoTexto = "$($rel.Temperature) &deg;C";
+    if ($rel -and $null -ne$rel.Temperature -and $rel.Temperature -gt 0) {$tempDiscoTexto = "$($rel.Temperature) &deg;C";
         if ($rel.Temperature -ge 60) {
             Add-Achado -Categoria 'Armazenamento' -Severidade 'Critico' -Penalidade 15 `
                 -Titulo "Temperatura critica no disco $($d.FriendlyName) ($($rel.Temperature) C)" `
@@ -267,18 +255,16 @@ $discosHtml = foreach ($d in $disks) {
         }
     }
 
-    $horasTexto    = if ($rel -and $null -ne $rel.PowerOnHours -and $rel.PowerOnHours -gt 0) { "$($rel.PowerOnHours) h" } else { 'N/D' };
-    $errosLeitura  = if ($rel -and $null -ne $rel.ReadErrorsUncorrected) { [int]$rel.ReadErrorsUncorrected } else { 0 };
-    $errosEscrita  = if ($rel -and $null -ne $rel.WriteErrorsUncorrected) { [int]$rel.WriteErrorsUncorrected } else { 0 };
-    $totalErros    = $errosLeitura + $errosEscrita;
+    $horasTexto    = if ($rel -and$null -ne $rel.PowerOnHours -and$rel.PowerOnHours -gt 0) { "$($rel.PowerOnHours) h" } else { 'N/D' };
+    $errosLeitura  = if ($rel -and$null -ne $rel.ReadErrorsUncorrected) { [int]$rel.ReadErrorsUncorrected } else { 0 };
+    $errosEscrita  = if ($rel -and $null -ne$rel.WriteErrorsUncorrected) { [int]$rel.WriteErrorsUncorrected } else { 0 };$totalErros    = $errosLeitura +$errosEscrita;
 
-    $falhaPrevista = $false;
-    foreach ($sp in $smartPredict) {
-        if ($sp.PredictFailure -eq $true) { $falhaPrevista = $true; }
+    $falhaPrevista =$false;
+    foreach ($sp in$smartPredict) {
+        if ($sp.PredictFailure -eq$true) { $falhaPrevista =$true; }
     }
 
-    if ($falhaPrevista -or $d.HealthStatus -ne 'Healthy' -or ($null -ne $vidaRestantePct -and $vidaRestantePct -le 10) -or $totalErros -gt 0) {
-        $statusCdi = "<span class='badge badge-crit'>Cr&iacute;tico / Risco</span>";
+    if ($falhaPrevista -or $d.HealthStatus -ne 'Healthy' -or ($null -ne $vidaRestantePct -and$vidaRestantePct -le 10) -or $totalErros -gt 0) {$statusCdi = "<span class='badge badge-crit'>Cr&iacute;tico / Risco</span>";
         Add-Achado -Categoria 'Armazenamento' -Severidade 'Critico' -Penalidade 30 `
             -Titulo "Risco iminente de falha no disco $($d.FriendlyName)" `
             -CausaRaiz "SMART reportou falha prevista, setores defeituosos ($totalErros erros) ou fim da vida util ($vidaRestanteTexto)." `
@@ -294,11 +280,10 @@ $discosHtml = foreach ($d in $disks) {
         $statusCdi = "<span class='badge badge-ok'>$labelOk</span>";
     }
 
-    "<tr><td><strong>$(Get-HtmlEnc $d.FriendlyName)</strong><br><small style='color:#64748b;'>S/N: $(Get-HtmlEnc $d.SerialNumber)</small></td><td>$(Get-HtmlEnc $d.MediaType) ($(Get-HtmlEnc $d.BusType))</td><td>${tam} GB</td><td>$tempDiscoTexto</td><td>$horasTexto</td><td>$totalErros</td><td>$statusCdi</td></tr>";
+    "<tr><td><strong>$(Get-HtmlEnc$d.FriendlyName)</strong><br><small style='color:#64748b;'>S/N: $(Get-HtmlEnc $d.SerialNumber)</small></td><td>$(Get-HtmlEnc $d.MediaType) ($(Get-HtmlEnc $d.BusType))</td><td>${tam} GB</td><td>$tempDiscoTexto</td><td>$horasTexto</td><td>$totalErros</td><td>$statusCdi</td></tr>";
 }
 
-# Detecta se o sistema ainda roda em HD mecanico (sem SSD)
-if ($disks.Count -gt 0 -and -not $temSsdNoSistema) {
+if ($disks.Count -gt 0 -and -not$temSsdNoSistema) {
     Add-Achado -Categoria 'Desempenho' -Severidade 'Alerta' -Penalidade 14 `
         -Titulo "Sistema operacional rodando em HD mecanico (Sem SSD detectado)" `
         -CausaRaiz "Discos mecanicos (HDD) atingem 100% de uso facilmente no Windows 10/11, causando lentidao extrema na inicializacao e abertura de programas." `
@@ -311,7 +296,7 @@ $volsHtml = foreach ($v in $vols) {
     $pct = if ($v.Size -gt 0) { [math]::Round(($v.SizeRemaining / $v.Size) * 100, 1) } else { 0 };
     if ($pct -lt 12 -and $v.DriveLetter -eq 'C') {
         Add-Achado -Categoria 'Armazenamento' -Severidade 'Alerta' -Penalidade 10 `
-            -Titulo "Unidade C: quase cheia ($pct% livre / $liv GB restantes)" `
+            -Titulo "Unidade C: quase cheia ($pct\% livre / $liv GB restantes)" `
             -CausaRaiz "SSDs precisam de pelo menos 15% de espaco livre para nivelamento de desgaste (TRIM/Wear Leveling) e paginacao do Windows." `
             -CorrecaoSugerida "Executar limpeza de arquivos temporarios, cache do Windows Update (SoftwareDistribution) e mover arquivos pessoais grandes.";
     }
@@ -323,17 +308,15 @@ $volsHtml = foreach ($v in $vols) {
 # ============================================================
 Write-Host '[3/6] Inspecionando logs de Tela Azul (BSOD), drivers e gargalos do Windows...' -ForegroundColor Yellow;
 
-# 3.1 Eventos de Desligamento Inesperado / Tela Azul nos ultimos 30 dias
-$dataLimiteLogs = (Get-Date).AddDays(-30);
-$qtdKernelPower = 0;
+$dataLimiteLogs = (Get-Date).AddDays(-30);$qtdKernelPower = 0;
 $qtdBsod = 0;
 try {
     $evKp = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; StartTime=$dataLimiteLogs } -ErrorAction SilentlyContinue);
-    $qtdKernelPower = $evKp.Count;
+    $qtdKernelPower =$evKp.Count;
 } catch {}
 try {
-    $evBsod = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$dataLimiteLogs } -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'BugCheck|WER-SystemErrorReporting' });
-    $qtdBsod = $evBsod.Count;
+    $evBsod = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$dataLimiteLogs } -ErrorAction SilentlyContinue \vert{} Where-Object {$_.ProviderName -match 'BugCheck|WER-SystemErrorReporting' });
+    $qtdBsod =$evBsod.Count;
 } catch {}
 
 if ($qtdBsod -gt 0) {
@@ -348,8 +331,7 @@ if ($qtdBsod -gt 0) {
         -CorrecaoSugerida "Testar tensoes da fonte de alimentacao (Desktop) ou encaixe/saude da bateria (Notebook) e verificar uso de nobreak/filtro de linha.";
 }
 
-# 3.2 Dispositivos com erro no Gerenciador de Dispositivos
-$dispComErro = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.ConfigManagerErrorCode -and $_.ConfigManagerErrorCode -ne 0 -and $_.ConfigManagerErrorCode -ne 22 });
+$dispComErro = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue \vert{} Where-Object {$_.ConfigManagerErrorCode -and $_.ConfigManagerErrorCode -ne 0 -and$_.ConfigManagerErrorCode -ne 22 });
 if ($dispComErro.Count -gt 0) {
     $nomesDisp = ($dispComErro | Select-Object -First 3 | ForEach-Object { "$($_.Name) (Cod. $($_.ConfigManagerErrorCode))" }) -join '; ';
     Add-Achado -Categoria 'Drivers' -Severidade 'Alerta' -Penalidade 8 `
@@ -358,7 +340,6 @@ if ($dispComErro.Count -gt 0) {
         -CorrecaoSugerida "Abrir o Gerenciador de Dispositivos (devmgmt.msc), identificar os itens com alerta amarelo e instalar os drivers oficiais do fabricante da placa-mae/notebook.";
 }
 
-# 3.3 Plano de Energia (Economia de Energia em Desktop)
 $planoAtivoTexto = 'N/D';
 try {
     $pOut = powercfg /getactivescheme 2>$null;
@@ -373,7 +354,6 @@ try {
     }
 } catch {}
 
-# 3.4 Quantidade de Programas na Inicializacao (Startup)
 $startupItens = @(Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue);
 if ($startupItens.Count -ge 12) {
     Add-Achado -Categoria 'Desempenho' -Severidade 'Otimizacao' -Penalidade 6 `
@@ -382,7 +362,6 @@ if ($startupItens.Count -ge 12) {
         -CorrecaoSugerida "Abrir Gerenciador de Tarefas > Inicializar e desabilitar aplicativos nao essenciais (updaters, launchers, mensageiros secundarios).";
 }
 
-# 3.5 Espaco acumulado na pasta TEMP do usuario
 $tempTamanhoGB = 0;
 try {
     $tempFiles = Get-ChildItem -Path $env:TEMP -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum;
@@ -398,14 +377,14 @@ try {
 } catch {}
 
 # ============================================================
-# 4. Seguranca, Licenciamento e Atualizacoes
+# 4. Seguranca, Licenciamento e Atualizacoes (Blindado contra edicoes sem Defender/TPM)
 # ============================================================
 Write-Host '[4/6] Verificando seguranca, ativacao, BitLocker e TPM...' -ForegroundColor Yellow;
 
 $licencaWin = Get-CimInstance SoftwareLicensingProduct -ErrorAction SilentlyContinue |
-    Where-Object { $_.ApplicationID -eq '55c92734-d682-4d71-983e-d6ec3f16059f' -and $_.PartialProductKey } |
+    Where-Object { $_.ApplicationID -eq '55c92734-d682-4d71-983e-d6ec3f16059f' -and$_.PartialProductKey } |
     Select-Object -First 1;
-$badgeAtivacao = if ($licencaWin -and $licencaWin.LicenseStatus -eq 1) {
+$badgeAtivacao = if ($licencaWin -and$licencaWin.LicenseStatus -eq 1) {
     "<span class='badge badge-ok'>Ativado (Final $($licencaWin.PartialProductKey))</span>"
 } elseif ($licencaWin) {
     Add-Achado -Categoria 'Sistema' -Severidade 'Alerta' -Penalidade 6 `
@@ -417,43 +396,62 @@ $badgeAtivacao = if ($licencaWin -and $licencaWin.LicenseStatus -eq 1) {
     "<span class='badge badge-warn'>N&atilde;o Identificado</span>"
 };
 
+# Deteccao segura de Antivirus (SecurityCenter2 -> Get-MpComputerStatus se existir -> Servico WinDefend)
 $avProdutos = @(Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue);
 if ($avProdutos.Count -gt 0) {
     $nomesAv = ($avProdutos | ForEach-Object { $_.displayName }) -join ', ';
     $badgeAv = "<span class='badge badge-ok'>$(Get-HtmlEnc $nomesAv)</span>";
 } else {
-    $mp = Get-MpComputerStatus -ErrorAction SilentlyContinue;
-    if ($mp -and $mp.AntivirusEnabled) {
+    $defenderAtivo = $false;
+    if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) {
+        try {
+            $mp = Get-MpComputerStatus -ErrorAction SilentlyContinue;
+            if ($mp -and $mp.AntivirusEnabled) { $defenderAtivo = $true; }
+        } catch {}
+    } else {
+        $svcDef = Get-Service -Name 'WinDefend' -ErrorAction SilentlyContinue;
+        if ($svcDef -and $svcDef.Status -eq 'Running') { $defenderAtivo = $true; }
+    }
+
+    if ($defenderAtivo) {
         $badgeAv = "<span class='badge badge-ok'>Windows Defender Ativo</span>";
     } else {
         Add-Achado -Categoria 'Seguranca' -Severidade 'Critico' -Penalidade 15 `
             -Titulo "Nenhum antivirus ativo detectado" `
-            -CausaRaiz "Protecao em tempo real desativada ou removida sem substituto." `
-            -CorrecaoSugerida "Reativar a Protecao contra Virus e Ameacas na Seguranca do Windows e realizar varredura completa.";
+            -CausaRaiz "Protecao em tempo real desativada, removida (Windows Lite/LTSC) ou sem antivirus de terceiros." `
+            -CorrecaoSugerida "Ativar a Protecao contra Virus e Ameacas na Seguranca do Windows ou instalar solucao antivirus homologada.";
         $badgeAv = "<span class='badge badge-crit'>N&atilde;o Detectado / Inativo</span>";
     }
 }
 
-$tpm = Get-Tpm -ErrorAction SilentlyContinue;
-$badgeTpm = if ($tpm -and $tpm.TpmPresent -and $tpm.TpmReady) {
+# Deteccao segura de TPM
+$tpm =$null;
+if (Get-Command Get-Tpm -ErrorAction SilentlyContinue) {
+    try { $tpm = Get-Tpm -ErrorAction SilentlyContinue; } catch {}
+}
+$badgeTpm = if ($tpm -and $tpm.TpmPresent -and$tpm.TpmReady) {
     "<span class='badge badge-ok'>Presente e Pronto</span>"
-} elseif ($tpm -and $tpm.TpmPresent) {
+} elseif ($tpm -and$tpm.TpmPresent) {
     "<span class='badge badge-warn'>Presente (N&atilde;o Inicializado)</span>"
 } else {
     "<span class='badge badge-warn'>Ausente / Desativado na BIOS</span>"
 };
 
-$blVol = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction SilentlyContinue;
-$badgeBitLocker = if ($blVol -and $blVol.ProtectionStatus -eq 'On') {
+# Deteccao segura de BitLocker
+$blVol =$null;
+if (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue) {
+    try { $blVol = Get-BitLockerVolume -MountPoint$env:SystemDrive -ErrorAction SilentlyContinue; } catch {}
+}
+$badgeBitLocker = if ($blVol -and$blVol.ProtectionStatus -eq 'On') {
     "<span class='badge badge-ok'>Ativo ($($blVol.EncryptionMethod))</span>"
 } elseif ($blVol) {
     "<span class='badge badge-warn'>Desativado ($($blVol.VolumeStatus))</span>"
 } else {
-    "<span class='badge badge-warn'>Indispon&iacute;vel / Sem Permiss&atilde;o</span>"
+    "<span class='badge badge-warn'>Indispon&iacute;vel / N&atilde;o Suportado</span>"
 };
 
 $ultimoKb = Get-HotFix -ErrorAction SilentlyContinue | Sort-Object InstalledOn -Descending | Select-Object -First 1;
-$textoUpdate = if ($ultimoKb -and $ultimoKb.InstalledOn) {
+$textoUpdate = if ($ultimoKb -and$ultimoKb.InstalledOn) {
     "$($ultimoKb.HotFixID) em $($ultimoKb.InstalledOn.ToString('dd/MM/yyyy'))"
 } else {
     'N/D'
@@ -464,19 +462,17 @@ $textoUpdate = if ($ultimoKb -and $ultimoKb.InstalledOn) {
 # ============================================================
 Write-Host '[5/6] Analisando Wi-Fi e testando 3 provedores de internet no Brasil...' -ForegroundColor Yellow;
 
-$wifiDetectado = $false;
-$wifiSsid      = '';
-$wifiSinalPct  = 0;
+$wifiDetectado =$false;
+$wifiSsid      = '';$wifiSinalPct  = 0;
 $wifiBanda     = '';
-$wifiCanal     = '';
-$wifiTaxa      = '';
+$wifiCanal     = '';$wifiTaxa      = '';
 
 try {
     $netshWlan = netsh wlan show interfaces 2>$null;
     if ($netshWlan) {
         $estadoLine = ($netshWlan | Select-String '^\s*Estado\s*:|^\s*State\s*:').ToString();
         if ($estadoLine -match 'conectado|connected') {
-            $wifiDetectado = $true;
+            $wifiDetectado =$true;
             $ssidLine  = ($netshWlan | Select-String '^\s*SSID\s*:').ToString();
             $sinalLine = ($netshWlan | Select-String '^\s*Sinal\s*:|^\s*Signal\s*:').ToString();
             $radioLine = ($netshWlan | Select-String 'Tipo de r|Radio type').ToString();
@@ -484,409 +480,4 @@ try {
             $rxLine    = ($netshWlan | Select-String 'Taxa de recep|Receive rate').ToString();
 
             if ($ssidLine)  { $wifiSsid  = ($ssidLine -split ':', 2)[1].Trim(); }
-            if ($radioLine) { $wifiBanda = ($radioLine -split ':', 2)[1].Trim(); }
-            if ($canalLine) { $wifiCanal = ($canalLine -split ':', 2)[1].Trim(); }
-            if ($rxLine)    { $wifiTaxa  = ($rxLine -split ':', 2)[1].Trim() + ' Mbps'; }
-            if ($sinalLine) {
-                $sinalStr = ($sinalLine -split ':', 2)[1].Trim() -replace '%', '';
-                [int]::TryParse($sinalStr, [ref]$wifiSinalPct) | Out-Null;
-            }
-
-            if ($wifiSinalPct -gt 0 -and $wifiSinalPct -lt 55) {
-                Add-Achado -Categoria 'Rede / Wi-Fi' -Severidade 'Alerta' -Penalidade 8 `
-                    -Titulo "Sinal Wi-Fi fraco na rede '$wifiSsid' ($wifiSinalPct%)" `
-                    -CausaRaiz "Distancia excessiva do roteador, barreiras fisicas ou interferencia no canal $wifiCanal." `
-                    -CorrecaoSugerida "Aproximar o roteador, conectar na rede 5 GHz (se perto) ou instalar cabo de rede/repetidor mesh.";
-            }
-        }
-    }
-} catch {}
-
-$adaptadores = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' });
-if ($adaptadores.Count -eq 0) {
-    $adaptadores = @(Get-NetAdapter -ErrorAction SilentlyContinue);
-}
-
-$gatewayPrincipal = $null;
-$redeHtml = foreach ($ad in $adaptadores) {
-    $ipCfg = Get-NetIPConfiguration -InterfaceIndex $ad.ifIndex -ErrorAction SilentlyContinue;
-    $ip    = if ($ipCfg.IPv4Address) { ($ipCfg.IPv4Address.IPAddress) -join ', ' } else { 'Sem IPv4' };
-    $gw    = if ($ipCfg.IPv4DefaultGateway) { ($ipCfg.IPv4DefaultGateway.NextHop) -join ', ' } else { '-' };
-    if (-not $gatewayPrincipal -and $ipCfg.IPv4DefaultGateway) {
-        $gatewayPrincipal = $ipCfg.IPv4DefaultGateway[0].NextHop;
-    }
-    $dns   = if ($ipCfg.DNSServer) {
-        ($ipCfg.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | Select-Object -ExpandProperty ServerAddresses) -join ', '
-    } else { '-' };
-    if ([string]::IsNullOrWhiteSpace($dns)) { $dns = '-'; }
-
-    $mac   = if ($ad.MacAddress) { $ad.MacAddress } else { 'N/D' };
-    $link  = if ($ad.LinkSpeed) { $ad.LinkSpeed } else { 'N/D' };
-    $desc  = if ($ad.InterfaceDescription) { $ad.InterfaceDescription } else { '' };
-
-    # Alerta se placa Ethernet cabeada negociou apenas 100 Mbps (cabo ruim ou porta antiga)
-    if ($ad.Status -eq 'Up' -and $ad.Name -notmatch 'Wi-Fi|Wireless|Bluetooth|Virtual|vEthernet' -and $link -match '^100 Mbps') {
-        Add-Achado -Categoria 'Rede / Cabo' -Severidade 'Otimizacao' -Penalidade 4 `
-            -Titulo "Placa de rede cabeada limitada a 100 Mbps ($($ad.Name))" `
-            -CausaRaiz "Cabo de rede Cat5 antigo, crimpagem com mau contato em um dos pares ou porta de switch FastEthernet." `
-            -CorrecaoSugerida "Testar com cabo Cat5e/Cat6 certificado para liberar negociacao Gigabit (1 Gbps).";
-    }
-
-    $wifiHtmlBloco = '';
-    if ($wifiDetectado -and ($ad.Name -match 'Wi-Fi|Wireless|WLAN' -or $ad.MediaType -match '802\.11')) {
-        $corSinal = if ($wifiSinalPct -ge 75) { '#16a34a' } elseif ($wifiSinalPct -ge 55) { '#d97706' } else { '#dc2626' };
-        $wifiHtmlBloco = "<div style='margin-top:6px;padding:6px 8px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;font-size:12px;'>" +
-            "<strong>Rede Wi-Fi:</strong> $(Get-HtmlEnc $wifiSsid) &bull; <strong>Sinal:</strong> <span style='color:$corSinal;font-weight:700;'>$wifiSinalPct%</span><br>" +
-            "<strong>Padr&atilde;o:</strong> $(Get-HtmlEnc $wifiBanda) &bull; <strong>Canal:</strong> $(Get-HtmlEnc $wifiCanal) &bull; <strong>Link Rx:</strong> $(Get-HtmlEnc $wifiTaxa)" +
-            "</div>";
-    }
-
-    $stBadge = if ($ad.Status -eq 'Up') {
-        "<span class='badge badge-ok'>Conectado ($link)</span>"
-    } else {
-        "<span class='badge badge-crit'>$(Get-HtmlEnc $ad.Status)</span>"
-    };
-
-    "<tr><td><strong>$(Get-HtmlEnc $ad.Name)</strong><br><small style='color:#64748b;'>$(Get-HtmlEnc $desc)</small>$wifiHtmlBloco</td><td>$stBadge</td><td>$(Get-HtmlEnc $ip)<br><small style='color:#64748b;'>GW: $(Get-HtmlEnc $gw) | DNS: $(Get-HtmlEnc $dns)</small></td><td>$(Get-HtmlEnc $mac)</td></tr>";
-}
-
-if (-not $redeHtml) {
-    $redeHtml = @("<tr><td colspan='4'>Nenhuma interface de rede identificada.</td></tr>");
-}
-
-# Testes em 3 Provedores / Backbones Diferentes no Brasil + Gateway Local
-$alvosBrasil = @();
-if ($gatewayPrincipal) {
-    $alvosBrasil += [PSCustomObject]@{ Provedor = 'Rede Local (Roteador / Gateway)'; Host = $gatewayPrincipal; Tipo = 'LAN / Wi-Fi Local' };
-}
-$alvosBrasil += [PSCustomObject]@{ Provedor = '1. NIC.br / Registro.br (Backbone IX.br)'; Host = 'a.dns.br'; Tipo = 'Infraestrutura Nacional BR' };
-$alvosBrasil += [PSCustomObject]@{ Provedor = '2. Cloudflare Brasil (POP Sao Paulo)'; Host = '1.1.1.1'; Tipo = 'CDN / DNS Anycast BR' };
-$alvosBrasil += [PSCustomObject]@{ Provedor = '3. Google Brasil / Embratel'; Host = 'google.com.br'; Tipo = 'Transito Internacional / BR' };
-
-$provedoresFalhos = 0;
-$pingHtml = foreach ($alvo in $alvosBrasil) {
-    $pings = @(Test-Connection -ComputerName $alvo.Host -Count 3 -ErrorAction SilentlyContinue);
-    if ($pings.Count -gt 0) {
-        $tempos  = @($pings | ForEach-Object { [double]$_.ResponseTime });
-        $mediaMs = [math]::Round(($tempos | Measure-Object -Average).Average, 0);
-        $minMs   = ($tempos | Measure-Object -Minimum).Minimum;
-        $maxMs   = ($tempos | Measure-Object -Maximum).Maximum;
-        $jitter  = [math]::Round($maxMs - $minMs, 0);
-        $perda   = [math]::Round(((3 - $pings.Count) / 3) * 100, 0);
-
-        $badgePing = if ($mediaMs -le 65 -and $perda -eq 0) {
-            "<span class='badge badge-ok'>Excelente (${mediaMs} ms)</span>"
-        } elseif ($mediaMs -le 150 -and $perda -eq 0) {
-            "<span class='badge badge-warn'>Est&aacute;vel / Moderado (${mediaMs} ms)</span>"
-        } else {
-            "<span class='badge badge-crit'>Inst&aacute;vel (${mediaMs} ms | Perda ${perda}%)</span>"
-        };
-        "<tr><td><strong>$(Get-HtmlEnc $alvo.Provedor)</strong><br><small style='color:#64748b;'>$(Get-HtmlEnc $alvo.Tipo)</small></td><td>$(Get-HtmlEnc $alvo.Host)</td><td>${mediaMs} ms <small style='color:#64748b;'>(Jitter: ${jitter} ms | Perda: ${perda}%)</small></td><td>$badgePing</td></tr>";
-    } else {
-        if ($alvo.Tipo -ne 'LAN / Wi-Fi Local') { $provedoresFalhos++; }
-        "<tr><td><strong>$(Get-HtmlEnc $alvo.Provedor)</strong><br><small style='color:#64748b;'>$(Get-HtmlEnc $alvo.Tipo)</small></td><td>$(Get-HtmlEnc $alvo.Host)</td><td>-</td><td><span class='badge badge-crit'>Sem Resposta / Bloqueado</span></td></tr>";
-    }
-}
-
-if ($provedoresFalhos -ge 2) {
-    Add-Achado -Categoria 'Rede / Internet' -Severidade 'Critico' -Penalidade 15 `
-        -Titulo "Falha de conectividade em $provedoresFalhos de 3 provedores brasileiros" `
-        -CausaRaiz "Sem rota para internet, DNS mal configurado ou bloqueio de firewall/operadora." `
-        -CorrecaoSugerida "Testar DNS manual (1.1.1.1 / 8.8.8.8), reiniciar ONT/roteador e verificar status do link com a operadora.";
-}
-
-# IP Publico e Teste Rapido de Download (Cloudflare Brasil)
-$ipPublicoTexto  = 'Sem acesso externo';
-$velocidadeTexto = 'N/D';
-$mbpsMedido      = 0;
-try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;
-    $ipInfo = Invoke-RestMethod -Uri 'https://ipinfo.io/json' -TimeoutSec 4 -ErrorAction Stop;
-    if ($ipInfo.ip) {
-        $org = if ($ipInfo.org) { " ($($ipInfo.org))" } else { '' };
-        $loc = if ($ipInfo.city) { " - $($ipInfo.city)/$($ipInfo.region)" } else { '' };
-        $ipPublicoTexto = "$($ipInfo.ip)$org$loc";
-    }
-} catch {
-    try {
-        $ipSimples = (Invoke-WebRequest -Uri 'https://api.ipify.org' -UseBasicParsing -TimeoutSec 4 -ErrorAction Stop).Content.Trim();
-        if ($ipSimples) { $ipPublicoTexto = $ipSimples; }
-    } catch {}
-}
-
-try {
-    $sw = [System.Diagnostics.Stopwatch]::StartNew();
-    $testeDl = Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=5000000' -UseBasicParsing -TimeoutSec 6 -ErrorAction Stop;
-    $sw.Stop();
-    if ($testeDl.Content.Length -gt 0 -and $sw.Elapsed.TotalSeconds -gt 0) {
-        $megabits = ($testeDl.Content.Length * 8) / 1000000;
-        $mbpsMedido = [math]::Round($megabits / $sw.Elapsed.TotalSeconds, 1);
-        $velocidadeTexto = "$mbpsMedido Mbps (amostra 5 MB via Cloudflare SP)";
-    }
-} catch {
-    $velocidadeTexto = 'Indisponivel / Bloqueado pelo Firewall';
-}
-
-# ============================================================
-# 6. Softwares Instalados e Geracao dos Relatorios (HTML + JSON)
-# ============================================================
-Write-Host '[6/6] Consolidando plano de correcao, softwares e salvando HTML + JSON...' -ForegroundColor Yellow;
-
-$regPaths = @(
-    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
-);
-$softwares = @(Get-ItemProperty $regPaths -ErrorAction SilentlyContinue |
-    Where-Object { $_.DisplayName -and -not $_.SystemComponent } |
-    Select-Object DisplayName, DisplayVersion, Publisher |
-    Sort-Object DisplayName, DisplayVersion -Unique);
-
-$softHtml = foreach ($s in $softwares) {
-    "<tr><td><strong>$(Get-HtmlEnc $s.DisplayName)</strong></td><td>$(Get-HtmlEnc $s.DisplayVersion)</td><td>$(Get-HtmlEnc $s.Publisher)</td></tr>";
-}
-
-# Definicao visual do Health Score
-$corScore = if ($scoreGeral -ge 85) { '#16a34a' } elseif ($scoreGeral -ge 65) { '#d97706' } else { '#dc2626' };
-$statusScoreTexto = if ($scoreGeral -ge 85) {
-    'Excelente (Sem anomalias graves)'
-} elseif ($scoreGeral -ge 65) {
-    'Aten&ccedil;&atilde;o (Manuten&ccedil;&atilde;o preventiva recomendada)'
-} else {
-    'Cr&iacute;tico (Risco de parada ou perda de dados)'
-};
-
-$achadosHtml = if ($achadosOcultos.Count -gt 0) {
-    foreach ($ac in $achadosOcultos) {
-        $bClass = switch ($ac.Severidade) {
-            'Critico'    { 'badge-crit' }
-            'Alerta'     { 'badge-warn' }
-            default      { 'badge-ok' }
-        };
-        "<tr>" +
-        "<td><span class='badge $bClass'>$(Get-HtmlEnc $ac.Severidade) (-$($ac.Penalidade) pts)</span><br><small style='color:#64748b;font-weight:600;'>$(Get-HtmlEnc $ac.Categoria)</small></td>" +
-        "<td><strong>$(Get-HtmlEnc $ac.Titulo)</strong><br><small style='color:#475569;'><strong>Causa prov&aacute;vel:</strong> $(Get-HtmlEnc $ac.CausaRaiz)</small></td>" +
-        "<td style='background:#f8fafc;'><small style='color:#0f2942;'><strong>A&ccedil;&atilde;o sugerida:</strong> $(Get-HtmlEnc $ac.CorrecaoSugerida)</small></td>" +
-        "</tr>";
-    }
-} else {
-    @("<tr><td colspan='3'><span class='badge badge-ok'>100% Saud&aacute;vel</span> Nenhum problema oculto, gargalo ou falha de bancada detectada nos componentes auditados.</td></tr>");
-};
-
-$timestampArq = Get-Date -Format 'yyyyMMdd-HHmmss';
-$dataFmt      = Get-Date -Format 'dd/MM/yyyy HH:mm:ss';
-$compEnc      = Get-HtmlEnc $env:COMPUTERNAME;
-$arquivoHtml  = Join-Path $PastaRelatorios "Robo-LR-Diagnostico-$env:COMPUTERNAME-$timestampArq.html";
-$arquivoJson  = Join-Path $PastaRelatorios "Robo-LR-Diagnostico-$env:COMPUTERNAME-$timestampArq.json";
-
-# Exporta Telemetria Estruturada em JSON (para evolucao continua e historico da bancada)
-try {
-    $telemetriaObj = [PSCustomObject]@{
-        VersaoModulo      = $Versao
-        DataColeta        = (Get-Date).ToString('o')
-        Equipamento       = $env:COMPUTERNAME
-        TipoChassi        = $tipoEquipamento
-        Fabricante        = $fabricante
-        Modelo            = $modelo
-        Serial            = $serial
-        Sistema           = $os.Caption
-        Build             = $os.BuildNumber
-        Uptime            = $uptimeTexto
-        Cpu               = $cpuNome
-        RamTotalGB        = $ramTotalGB
-        ModulosRam        = $mems.Count
-        PlanoEnergia      = $planoAtivoTexto
-        EventosBsod30d    = $qtdBsod
-        EventosKernelPwr  = $qtdKernelPower
-        DispositivosErro  = $dispComErro.Count
-        ItensStartup      = $startupItens.Count
-        TempPastaGB       = $tempTamanhoGB
-        WifiConectado     = $wifiDetectado
-        WifiSsid          = $wifiSsid
-        WifiSinalPct      = $wifiSinalPct
-        IpPublico         = $ipPublicoTexto
-        VelocidadeMbps    = $mbpsMedido
-        HealthScore       = $scoreGeral
-        TotalSoftwares    = $softwares.Count
-        Diagnosticos      = $achadosOcultos
-    };
-    $telemetriaObj | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $arquivoJson -Encoding UTF8;
-} catch {}
-
-$kpiHtml = @"
-    <div class="kpi-card">
-        <div class="kpi-label">Health Score Geral</div>
-        <div class="kpi-value" style="color:$corScore;">$scoreGeral / 100</div>
-        <div class="kpi-sub">$statusScoreTexto</div>
-    </div>
-    <div class="kpi-card">
-        <div class="kpi-label">Ativo ($(Get-HtmlEnc $tipoEquipamento))</div>
-        <div class="kpi-value">$compEnc</div>
-        <div class="kpi-sub">S/N: $(Get-HtmlEnc $serial)</div>
-    </div>
-    <div class="kpi-card">
-        <div class="kpi-label">Processador &amp; RAM</div>
-        <div class="kpi-value">$ramTotalGB GB RAM</div>
-        <div class="kpi-sub">$cpuCores</div>
-    </div>
-    <div class="kpi-card">
-        <div class="kpi-label">Estabilidade (30 dias)</div>
-        <div class="kpi-value">$qtdBsod BSOD / $($dispComErro.Count) Drivers</div>
-        <div class="kpi-sub">Uptime: $(Get-HtmlEnc $uptimeTexto)</div>
-    </div>
-"@;
-
-$corpoHtml = @"
-    <div class="section">
-        <h2>1. Diagn&oacute;stico de Bancada &amp; Plano de Corre&ccedil;&atilde;o Sugerido ($scoreGeral/100)</h2>
-        <p style="font-size:12.5px;color:#64748b;margin-top:-8px;margin-bottom:12px;">Modo Auditoria (Somente Leitura): nenhuma altera&ccedil;&atilde;o foi executada automaticamente no sistema.</p>
-        <table>
-            <thead><tr><th style="width:155px;">Severidade</th><th style="width:42%;">Problema &amp; Causa Prov&aacute;vel</th><th>Corre&ccedil;&atilde;o Recomendada ao T&eacute;cnico</th></tr></thead>
-            <tbody>$($achadosHtml -join "`n")</tbody>
-        </table>
-    </div>
-
-    <div class="section">
-        <h2>2. Identifica&ccedil;&atilde;o Geral, Chassi &amp; Sensores</h2>
-        <table>
-            <tbody>
-                <tr><td style="width:230px;"><strong>Tipo de Equipamento</strong></td><td>$(Get-HtmlEnc $tipoEquipamento)</td></tr>
-                <tr><td><strong>Fabricante / Modelo</strong></td><td>$(Get-HtmlEnc "$fabricante - $modelo")</td></tr>
-                <tr><td><strong>N&uacute;mero de S&eacute;rie (Service Tag)</strong></td><td>$(Get-HtmlEnc $serial)</td></tr>
-                <tr><td><strong>Placa-M&atilde;e / BIOS</strong></td><td>$(Get-HtmlEnc "$placaMae (BIOS: $biosVer)")</td></tr>
-                <tr><td><strong>Processador (CPU)</strong></td><td>$(Get-HtmlEnc "$cpuNome ($cpuCores)")</td></tr>
-                <tr><td><strong>Temperatura Sensor Placa/CPU</strong></td><td>$(Get-HtmlEnc $tempCpuTexto)</td></tr>
-                $bateriaHtml
-                <tr><td><strong>Plano de Energia Ativo</strong></td><td>$(Get-HtmlEnc $planoAtivoTexto) &bull; Startup: $($startupItens.Count) itens &bull; Temp: $tempTamanhoGB GB</td></tr>
-                <tr><td><strong>Dom&iacute;nio / Usu&aacute;rio Logado</strong></td><td>$(Get-HtmlEnc $cs.Domain) &bull; $(Get-HtmlEnc $env:USERNAME)</td></tr>
-                <tr><td><strong>Placa de V&iacute;deo (GPU)</strong></td><td>$(Get-HtmlEnc $gpuNome)</td></tr>
-            </tbody>
-        </table>
-    </div>
-
-    <div class="section">
-        <h2>3. Sa&uacute;de de Armazenamento SMART (Padr&atilde;o CrystalDiskInfo)</h2>
-        <table>
-            <thead><tr><th>Unidade F&iacute;sica</th><th>Tipo / Barramento</th><th>Capacidade</th><th>Temp.</th><th>Horas Uso</th><th>Erros</th><th>Status SMART</th></tr></thead>
-            <tbody>$($discosHtml -join "`n")</tbody>
-        </table>
-        <br>
-        <table>
-            <thead><tr><th>Volume</th><th>R&oacute;tulo</th><th>Tamanho Total</th><th>Espa&ccedil;o Dispon&iacute;vel</th></tr></thead>
-            <tbody>$($volsHtml -join "`n")</tbody>
-        </table>
-    </div>
-
-    <div class="section">
-        <h2>4. Mem&oacute;ria RAM Instalada (Slots F&iacute;sicos)</h2>
-        <table>
-            <thead><tr><th>Slot</th><th>Capacidade</th><th>Frequ&ecirc;ncia</th><th>Fabricante</th><th>Part Number</th></tr></thead>
-            <tbody>$($pentesRamHtml -join "`n")</tbody>
-        </table>
-    </div>
-
-    <div class="section">
-        <h2>5. Placas de Rede, Sinal Wi-Fi &amp; Configura&ccedil;&atilde;o IP</h2>
-        <table>
-            <thead><tr><th>Adaptador / Detalhes Wi-Fi</th><th>Status / Link</th><th>Endere&ccedil;amento IP</th><th>Endere&ccedil;o MAC</th></tr></thead>
-            <tbody>$($redeHtml -join "`n")</tbody>
-        </table>
-    </div>
-
-    <div class="section">
-        <h2>6. Teste de Conectividade (3 Provedores no Brasil)</h2>
-        <table>
-            <tbody>
-                <tr><td style="width:230px;"><strong>IP P&uacute;blico / Operadora</strong></td><td>$(Get-HtmlEnc $ipPublicoTexto)</td></tr>
-                <tr><td><strong>Velocidade de Download (BR)</strong></td><td>$(Get-HtmlEnc $velocidadeTexto)</td></tr>
-            </tbody>
-        </table>
-        <br>
-        <table>
-            <thead><tr><th>Provedor / Backbone Testado</th><th>Servidor</th><th>Lat&ecirc;ncia / Jitter / Perda</th><th>Status</th></tr></thead>
-            <tbody>$($pingHtml -join "`n")</tbody>
-        </table>
-    </div>
-
-    <div class="section">
-        <h2>7. Seguran&ccedil;a, Licenciamento &amp; Atualiza&ccedil;&otilde;es</h2>
-        <table>
-            <tbody>
-                <tr><td style="width:230px;"><strong>Ativa&ccedil;&atilde;o do Windows</strong></td><td>$badgeAtivacao</td></tr>
-                <tr><td><strong>Antiv&iacute;rus / Endpoint</strong></td><td>$badgeAv</td></tr>
-                <tr><td><strong>Criptografia BitLocker (C:)</strong></td><td>$badgeBitLocker</td></tr>
-                <tr><td><strong>Chip de Seguran&ccedil;a (TPM)</strong></td><td>$badgeTpm</td></tr>
-                <tr><td><strong>&Uacute;ltimo Windows Update</strong></td><td>$(Get-HtmlEnc $textoUpdate)</td></tr>
-            </tbody>
-        </table>
-    </div>
-
-    <div class="section">
-        <h2>8. Softwares Instalados ($($softwares.Count) programas)</h2>
-        <table>
-            <thead><tr><th>Programa</th><th style="width:150px;">Vers&atilde;o</th><th style="width:260px;">Fabricante</th></tr></thead>
-            <tbody>$($softHtml -join "`n")</tbody>
-        </table>
-    </div>
-"@;
-
-if (Get-Command Get-RoboHtmlShell -ErrorAction SilentlyContinue) {
-    $tituloRel    = "ROBO LR TECNOLOGIA - DIAGNOSTICO DE BANCADA E AUDITORIA";
-    $subtituloRel = "Ativo: <strong>$compEnc</strong> &bull; Health Score: <strong>$scoreGeral/100</strong> &bull; Coletado em: $dataFmt";
-    $rodapeRel    = "Rob&ocirc; LR Tecnologia &bull; M&oacute;dulo de Diagn&oacute;stico &amp; Auditoria v$Versao";
-
-    $htmlFinal = Get-RoboHtmlShell `
-        -TituloRelatorio $tituloRel `
-        -SubtituloRelatorio $subtituloRel `
-        -KpiHtml $kpiHtml `
-        -CorpoHtml $corpoHtml `
-        -RodapeExtra $rodapeRel;
-} else {
-    $logoSrc = Get-LogoUri;
-    $htmlFinal = @"
-<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Diagn&oacute;stico - $compEnc</title>
-<style>
-body{font-family:'Segoe UI',sans-serif;background:#f1f5f9;color:#1e293b;margin:0;padding:24px}
-.container{max-width:1140px;margin:0 auto}
-.header{background:linear-gradient(135deg,#0f2942 0%,#1e40af 100%);color:#fff;padding:22px 28px;border-radius:12px;display:flex;justify-content:space-between;align-items:center}
-.header-brand{display:flex;align-items:center;gap:18px}
-.logo-box{background:#fff;padding:8px 12px;border-radius:10px}
-.logo-box img{max-height:48px;max-width:160px;display:block}
-.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:20px 0}
-.kpi-card,.section{background:#fff;padding:20px;border-radius:10px;border:1px solid #e2e8f0;margin-bottom:18px}
-.kpi-label{font-size:12px;color:#64748b;font-weight:600;text-transform:uppercase}
-.kpi-value{font-size:21px;font-weight:700;color:#0f2942;margin-top:6px}
-.kpi-sub{font-size:12px;color:#64748b;margin-top:4px}
-table{width:100%;border-collapse:collapse;font-size:13.5px}
-th{text-align:left;padding:10px;background:#f8fafc;color:#64748b;border-bottom:1px solid #e2e8f0}
-td{padding:10px;border-bottom:1px solid #e2e8f0;vertical-align:top}
-.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700}
-.badge-ok{background:#dcfce7;color:#166534}
-.badge-warn{background:#fef3c7;color:#92400e}
-.badge-crit{background:#fee2e2;color:#991b1b}
-.btn-print{background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);padding:9px 16px;border-radius:8px;cursor:pointer}
-.footer{text-align:center;font-size:12px;color:#64748b;margin-top:24px}
-@media print{.btn-print{display:none}}
-</style></head><body><div class="container">
-<div class="header"><div class="header-brand"><div class="logo-box"><img src="$logoSrc" alt="LR Tecnologia"></div>
-<div><h1>ROB&Ocirc; LR TECNOLOGIA &bull; DIAGN&Oacute;STICO DE BANCADA E AUDITORIA</h1><p>Ativo: <strong>$compEnc</strong> &bull; Health Score: <strong>$scoreGeral/100</strong> &bull; Coletado em: $dataFmt</p></div></div>
-<button class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button></div>
-<div class="kpi-grid">$kpiHtml</div>$corpoHtml
-<div class="footer">Rob&ocirc; LR Tecnologia &bull; M&oacute;dulo de Diagn&oacute;stico &amp; Auditoria v$Versao</div>
-</div></body></html>
-"@;
-}
-
-Set-Content -LiteralPath $arquivoHtml -Value $htmlFinal -Encoding UTF8;
-Write-Host "Relatorio HTML salvo em: $arquivoHtml" -ForegroundColor Green;
-Write-Host "Telemetria JSON salva em: $arquivoJson" -ForegroundColor Cyan;
-
-if (-not $NaoAbrirRelatorio -and (Test-Path -LiteralPath $arquivoHtml)) {
-    try { Start-Process -FilePath $arquivoHtml; } catch {}
-}
-
-if (-not $SemPausaFinal) {
-    Write-Host '';
-    Write-Host 'Pressione qualquer tecla para voltar...' -ForegroundColor DarkGray;
-    try { [void][Console]::ReadKey($true); } catch {}
-}
+            if ($radioLine) { $wifiBanda = ($radioLine -split ':', 2
