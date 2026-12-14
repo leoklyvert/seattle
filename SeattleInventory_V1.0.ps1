@@ -1,7 +1,7 @@
 # ============================================================
 # ROBO LR TECNOLOGIA
 # Modulo: Inventario Completo & Auditoria de Ativos
-# Versao 2.0.4 (Identidade Visual Robo LR Tecnologia)
+# Versao 2.1.0 (Identidade Visual Robo LR Tecnologia)
 # ============================================================
 
 [CmdletBinding()]
@@ -13,7 +13,7 @@ param(
 
 $ErrorActionPreference = 'Continue';
 $ProgressPreference = 'SilentlyContinue';
-$Versao = '2.0.4';
+$Versao = '2.1.0';
 $LogoUrlFallback = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png';
 
 $PastaBase = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Inventario';
@@ -56,9 +56,11 @@ Write-Host '';
 Write-Host '================================================================================' -ForegroundColor Cyan;
 Write-Host "         ROBO LR TECNOLOGIA - INVENTARIO & AUDITORIA DE ATIVOS v$Versao" -ForegroundColor Cyan;
 Write-Host '================================================================================' -ForegroundColor Cyan;
-Write-Host 'Coletando especificacoes de hardware, rede, sistema e softwares...' -ForegroundColor Yellow;
+Write-Host '[1/4] Coletando hardware, armazenamento e perifericos...' -ForegroundColor Yellow;
 
-# Coleta de Dados
+# ============================================================
+# 1. Hardware, Sistema e Perifericos
+# ============================================================
 $cs    = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue;
 $bios  = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue;
 $bb    = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue;
@@ -68,7 +70,6 @@ $mems  = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue);
 $gpus  = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue);
 $disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue);
 $vols  = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' });
-$nets  = @(Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4Address });
 
 $fabricante = if ($cs.Manufacturer) { $cs.Manufacturer } else { 'N/D' };
 $modelo     = if ($cs.Model) { $cs.Model } else { 'N/D' };
@@ -116,14 +117,210 @@ $volsHtml = foreach ($v in $vols) {
 }
 
 $gpuNome = ($gpus | ForEach-Object { $_.Name }) -join ' | ';
-$redeHtml = foreach ($n in $nets) {
-    $ip  = ($n.IPv4Address.IPAddress) -join ', ';
-    $gw  = ($n.IPv4DefaultGateway.NextHop) -join ', ';
-    $mac = if ($n.NetAdapter) { $n.NetAdapter.MacAddress } else { 'N/D' };
-    "<tr><td><strong>$(Get-HtmlEnc $n.InterfaceAlias)</strong></td><td>$(Get-HtmlEnc $ip)</td><td>$(Get-HtmlEnc $gw)</td><td>$(Get-HtmlEnc $mac)</td></tr>";
+
+# Monitores Conectados (WMI MonitorID)
+$monitoresWmi = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction SilentlyContinue);
+$monitoresHtml = foreach ($mon in $monitoresWmi) {
+    $mFab = if ($mon.ManufacturerName) { ([System.Text.Encoding]::ASCII.GetString($mon.ManufacturerName) -replace "`0", '').Trim() } else { 'N/D' };
+    $mMod = if ($mon.UserFriendlyName) { ([System.Text.Encoding]::ASCII.GetString($mon.UserFriendlyName) -replace "`0", '').Trim() } else { 'Monitor Generico' };
+    $mSer = if ($mon.SerialNumberID)   { ([System.Text.Encoding]::ASCII.GetString($mon.SerialNumberID) -replace "`0", '').Trim() } else { 'N/D' };
+    "<tr><td><strong>$(Get-HtmlEnc $mMod)</strong></td><td>$(Get-HtmlEnc $mFab)</td><td>$(Get-HtmlEnc $mSer)</td></tr>";
+}
+if (-not $monitoresHtml) {
+    $monitoresHtml = @("<tr><td colspan='3'>Nenhum monitor externo ou EDID detectado (acesso remoto/VM).</td></tr>");
 }
 
-# Softwares Instalados (Registro 64 bits, 32 bits e Usuario Atual)
+# Impressoras Instaladas
+$impressoras = @(Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue);
+$impHtml = foreach ($imp in $impressoras) {
+    $padraoTag = if ($imp.Default) { " <span class='badge badge-ok'>Padr&atilde;o</span>" } else { "" };
+    $porta = if ($imp.PortName) { $imp.PortName } else { 'N/D' };
+    $drv   = if ($imp.DriverName) { $imp.DriverName } else { 'N/D' };
+    "<tr><td><strong>$(Get-HtmlEnc $imp.Name)</strong>$padraoTag</td><td>$(Get-HtmlEnc $porta)</td><td>$(Get-HtmlEnc $drv)</td></tr>";
+}
+if (-not $impHtml) {
+    $impHtml = @("<tr><td colspan='3'>Nenhuma impressora instalada.</td></tr>");
+}
+
+# ============================================================
+# 2. Seguranca, Licenciamento e Atualizacoes
+# ============================================================
+Write-Host '[2/4] Verificando seguranca, ativacao, BitLocker e TPM...' -ForegroundColor Yellow;
+
+# Ativacao do Windows
+$licencaWin = Get-CimInstance SoftwareLicensingProduct -ErrorAction SilentlyContinue |
+    Where-Object { $_.ApplicationID -eq '55c92734-d682-4d71-983e-d6ec3f16059f' -and $_.PartialProductKey } |
+    Select-Object -First 1;
+$badgeAtivacao = if ($licencaWin -and $licencaWin.LicenseStatus -eq 1) {
+    "<span class='badge badge-ok'>Ativado (Final $($licencaWin.PartialProductKey))</span>"
+} elseif ($licencaWin) {
+    "<span class='badge badge-warn'>N&atilde;o Ativado (Status $($licencaWin.LicenseStatus))</span>"
+} else {
+    "<span class='badge badge-warn'>N&atilde;o Identificado</span>"
+};
+
+# Windows Defender / Antivirus
+$avProdutos = @(Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue);
+if ($avProdutos.Count -gt 0) {
+    $nomesAv = ($avProdutos | ForEach-Object { $_.displayName }) -join ', ';
+    $badgeAv = "<span class='badge badge-ok'>$(Get-HtmlEnc $nomesAv)</span>";
+} else {
+    $mp = Get-MpComputerStatus -ErrorAction SilentlyContinue;
+    if ($mp -and $mp.AntivirusEnabled) {
+        $badgeAv = "<span class='badge badge-ok'>Windows Defender Ativo</span>";
+    } else {
+        $badgeAv = "<span class='badge badge-warn'>N&atilde;o Detectado / Servidor</span>";
+    }
+}
+
+# TPM
+$tpm = Get-Tpm -ErrorAction SilentlyContinue;
+$badgeTpm = if ($tpm -and $tpm.TpmPresent -and $tpm.TpmReady) {
+    "<span class='badge badge-ok'>Presente e Pronto</span>"
+} elseif ($tpm -and $tpm.TpmPresent) {
+    "<span class='badge badge-warn'>Presente (N&atilde;o Inicializado)</span>"
+} else {
+    "<span class='badge badge-crit'>Ausente / Desativado</span>"
+};
+
+# BitLocker (Unidade C:)
+$blVol = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction SilentlyContinue;
+$badgeBitLocker = if ($blVol -and $blVol.ProtectionStatus -eq 'On') {
+    "<span class='badge badge-ok'>Ativo ($($blVol.EncryptionMethod))</span>"
+} elseif ($blVol) {
+    "<span class='badge badge-warn'>Desativado ($($blVol.VolumeStatus))</span>"
+} else {
+    "<span class='badge badge-warn'>Indispon&iacute;vel / Sem Permissão</span>"
+};
+
+# Ultimo Windows Update (HotFix)
+$ultimoKb = Get-HotFix -ErrorAction SilentlyContinue | Sort-Object InstalledOn -Descending | Select-Object -First 1;
+$textoUpdate = if ($ultimoKb -and $ultimoKb.InstalledOn) {
+    "$($ultimoKb.HotFixID) em $($ultimoKb.InstalledOn.ToString('dd/MM/yyyy'))"
+} else {
+    'N/D'
+};
+
+# ============================================================
+# 3. Placas de Rede, Wi-Fi e Testes de Internet
+# ============================================================
+Write-Host '[3/4] Analisando placas de rede e executando testes de internet...' -ForegroundColor Yellow;
+
+# Dados Wi-Fi (se houver conexao sem fio ativa)
+$wifiInfoTexto = '';
+try {
+    $netshWlan = netsh wlan show interfaces 2>$null;
+    if ($netshWlan) {
+        $ssidLine  = ($netshWlan | Select-String '^\s*SSID\s*:').ToString();
+        $sinalLine = ($netshWlan | Select-String '^\s*Sinal\s*:|^\s*Signal\s*:').ToString();
+        if ($ssidLine) {
+            $ssidVal  = ($ssidLine -split ':', 2)[1].Trim();
+            $sinalVal = if ($sinalLine) { ($sinalLine -split ':', 2)[1].Trim() } else { '' };
+            if ($ssidVal) {
+                $wifiInfoTexto = " | Wi-Fi: $ssidVal ($sinalVal)";
+            }
+        }
+    }
+} catch {}
+
+$adaptadores = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' });
+if ($adaptadores.Count -eq 0) {
+    $adaptadores = @(Get-NetAdapter -ErrorAction SilentlyContinue);
+}
+
+$gatewayPrincipal = $null;
+$redeHtml = foreach ($ad in $adaptadores) {
+    $ipCfg = Get-NetIPConfiguration -InterfaceIndex $ad.ifIndex -ErrorAction SilentlyContinue;
+    $ip    = if ($ipCfg.IPv4Address) { ($ipCfg.IPv4Address.IPAddress) -join ', ' } else { 'Sem IPv4' };
+    $gw    = if ($ipCfg.IPv4DefaultGateway) { ($ipCfg.IPv4DefaultGateway.NextHop) -join ', ' } else { '-' };
+    if (-not $gatewayPrincipal -and $ipCfg.IPv4DefaultGateway) {
+        $gatewayPrincipal = $ipCfg.IPv4DefaultGateway[0].NextHop;
+    }
+    $dns   = if ($ipCfg.DNSServer) {
+        ($ipCfg.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | Select-Object -ExpandProperty ServerAddresses) -join ', '
+    } else { '-' };
+    if ([string]::IsNullOrWhiteSpace($dns)) { $dns = '-'; }
+
+    $mac   = if ($ad.MacAddress) { $ad.MacAddress } else { 'N/D' };
+    $link  = if ($ad.LinkSpeed) { $ad.LinkSpeed } else { 'N/D' };
+    $desc  = if ($ad.InterfaceDescription) { $ad.InterfaceDescription } else { '' };
+    $extraWifi = if ($ad.Name -match 'Wi-Fi|Wireless' -and $wifiInfoTexto) { $wifiInfoTexto } else { '' };
+
+    $stBadge = if ($ad.Status -eq 'Up') {
+        "<span class='badge badge-ok'>Conectado ($link)</span>"
+    } else {
+        "<span class='badge badge-crit'>$(Get-HtmlEnc $ad.Status)</span>"
+    };
+
+    "<tr><td><strong>$(Get-HtmlEnc $ad.Name)</strong><br><small style='color:#64748b;'>$(Get-HtmlEnc "$desc$extraWifi")</small></td><td>$stBadge</td><td>$(Get-HtmlEnc $ip)<br><small style='color:#64748b;'>GW: $(Get-HtmlEnc $gw) | DNS: $(Get-HtmlEnc $dns)</small></td><td>$(Get-HtmlEnc $mac)</td></tr>";
+}
+
+if (-not $redeHtml) {
+    $redeHtml = @("<tr><td colspan='4'>Nenhuma interface de rede identificada.</td></tr>");
+}
+
+# Testes de Ping
+$alvosTeste = @();
+if ($gatewayPrincipal) {
+    $alvosTeste += [PSCustomObject]@{ Nome = 'Gateway Local (Roteador)'; Host = $gatewayPrincipal };
+}
+$alvosTeste += [PSCustomObject]@{ Nome = 'Cloudflare DNS'; Host = '1.1.1.1' };
+$alvosTeste += [PSCustomObject]@{ Nome = 'Google DNS'; Host = '8.8.8.8' };
+$alvosTeste += [PSCustomObject]@{ Nome = 'Resolucao DNS / Web (GitHub)'; Host = 'github.com' };
+
+$pingHtml = foreach ($alvo in $alvosTeste) {
+    $pings = @(Test-Connection -ComputerName $alvo.Host -Count 2 -ErrorAction SilentlyContinue);
+    if ($pings.Count -gt 0) {
+        $mediaMs = [math]::Round(($pings | Measure-Object -Property ResponseTime -Average).Average, 0);
+        $badgePing = if ($mediaMs -le 80) {
+            "<span class='badge badge-ok'>Online (${mediaMs} ms)</span>"
+        } elseif ($mediaMs -le 200) {
+            "<span class='badge badge-warn'>Lat&ecirc;ncia Alta (${mediaMs} ms)</span>"
+        } else {
+            "<span class='badge badge-crit'>Lento (${mediaMs} ms)</span>"
+        };
+        "<tr><td><strong>$(Get-HtmlEnc $alvo.Nome)</strong></td><td>$(Get-HtmlEnc $alvo.Host)</td><td>$badgePing</td></tr>";
+    } else {
+        "<tr><td><strong>$(Get-HtmlEnc $alvo.Nome)</strong></td><td>$(Get-HtmlEnc $alvo.Host)</td><td><span class='badge badge-crit'>Sem Resposta / Bloqueado</span></td></tr>";
+    }
+}
+
+# IP Publico e Teste Rapido de Download
+$ipPublicoTexto = 'Sem acesso externo';
+$velocidadeTexto = 'N/D';
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;
+    $ipInfo = Invoke-RestMethod -Uri 'https://ipinfo.io/json' -TimeoutSec 4 -ErrorAction Stop;
+    if ($ipInfo.ip) {
+        $org = if ($ipInfo.org) { " ($($ipInfo.org))" } else { '' };
+        $loc = if ($ipInfo.city) { " - $($ipInfo.city)/$($ipInfo.region)" } else { '' };
+        $ipPublicoTexto = "$($ipInfo.ip)$org$loc";
+    }
+} catch {
+    try {
+        $ipSimples = (Invoke-WebRequest -Uri 'https://api.ipify.org' -UseBasicParsing -TimeoutSec 4 -ErrorAction Stop).Content.Trim();
+        if ($ipSimples) { $ipPublicoTexto = $ipSimples; }
+    } catch {}
+}
+
+try {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew();
+    $testeDl = Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=5000000' -UseBasicParsing -TimeoutSec 6 -ErrorAction Stop;
+    $sw.Stop();
+    if ($testeDl.Content.Length -gt 0 -and $sw.Elapsed.TotalSeconds -gt 0) {
+        $megabits = ($testeDl.Content.Length * 8) / 1000000;
+        $mbps = [math]::Round($megabits / $sw.Elapsed.TotalSeconds, 1);
+        $velocidadeTexto = "$mbps Mbps (amostra 5 MB)";
+    }
+} catch {
+    $velocidadeTexto = 'Indisponivel / Bloqueado pelo Firewall';
+}
+
+# ============================================================
+# 4. Softwares Instalados (64 bits, 32 bits e Usuario Atual)
+# ============================================================
+Write-Host '[4/4] Listando softwares instalados e montando relatorio...' -ForegroundColor Yellow;
+
 $regPaths = @(
     'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
     'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -138,7 +335,7 @@ $softHtml = foreach ($s in $softwares) {
     "<tr><td><strong>$(Get-HtmlEnc $s.DisplayName)</strong></td><td>$(Get-HtmlEnc $s.DisplayVersion)</td><td>$(Get-HtmlEnc $s.Publisher)</td></tr>";
 }
 
-# Montagem HTML (blindada contra problemas de acentuacao)
+# Montagem HTML
 $dataFmt = Get-Date -Format 'dd/MM/yyyy HH:mm:ss';
 $compEnc = Get-HtmlEnc $env:COMPUTERNAME;
 $arquivoHtml = Join-Path $PastaRelatorios "Robo-LR-Inventario-$env:COMPUTERNAME-$(Get-Date -Format 'yyyyMMdd-HHmmss').html";
@@ -182,7 +379,20 @@ $corpoHtml = @"
     </div>
 
     <div class="section">
-        <h2>2. Mem&oacute;ria RAM Instalada (Slots F&iacute;sicos)</h2>
+        <h2>2. Seguran&ccedil;a, Licenciamento &amp; Atualiza&ccedil;&otilde;es</h2>
+        <table>
+            <tbody>
+                <tr><td style="width:220px;"><strong>Ativa&ccedil;&atilde;o do Windows</strong></td><td>$badgeAtivacao</td></tr>
+                <tr><td><strong>Antiv&iacute;rus / Endpoint</strong></td><td>$badgeAv</td></tr>
+                <tr><td><strong>Criptografia BitLocker (C:)</strong></td><td>$badgeBitLocker</td></tr>
+                <tr><td><strong>Chip de Seguran&ccedil;a (TPM)</strong></td><td>$badgeTpm</td></tr>
+                <tr><td><strong>&Uacute;ltimo Windows Update</strong></td><td>$(Get-HtmlEnc $textoUpdate)</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>3. Mem&oacute;ria RAM Instalada (Slots F&iacute;sicos)</h2>
         <table>
             <thead><tr><th>Slot</th><th>Capacidade</th><th>Frequ&ecirc;ncia</th><th>Fabricante</th><th>Part Number</th></tr></thead>
             <tbody>$($pentesRamHtml -join "`n")</tbody>
@@ -190,7 +400,7 @@ $corpoHtml = @"
     </div>
 
     <div class="section">
-        <h2>3. Unidades de Armazenamento &amp; Parti&ccedil;&otilde;es</h2>
+        <h2>4. Unidades de Armazenamento &amp; Parti&ccedil;&otilde;es</h2>
         <table>
             <thead><tr><th>Unidade F&iacute;sica</th><th>Tecnologia / Barramento</th><th>Capacidade</th><th>Sa&uacute;de</th></tr></thead>
             <tbody>$($discosHtml -join "`n")</tbody>
@@ -203,15 +413,43 @@ $corpoHtml = @"
     </div>
 
     <div class="section">
-        <h2>4. Interfaces de Rede Ativas</h2>
+        <h2>5. Perif&eacute;ricos (Monitores &amp; Impressoras)</h2>
         <table>
-            <thead><tr><th>Adaptador</th><th>Endere&ccedil;o IPv4</th><th>Gateway</th><th>Endere&ccedil;o MAC</th></tr></thead>
+            <thead><tr><th>Monitor</th><th>Fabricante</th><th>N&uacute;mero de S&eacute;rie</th></tr></thead>
+            <tbody>$($monitoresHtml -join "`n")</tbody>
+        </table>
+        <br>
+        <table>
+            <thead><tr><th>Impressora</th><th>Porta / IP</th><th>Driver</th></tr></thead>
+            <tbody>$($impHtml -join "`n")</tbody>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>6. Placas de Rede &amp; Configura&ccedil;&atilde;o IP</h2>
+        <table>
+            <thead><tr><th>Adaptador / Hardware</th><th>Status / Link</th><th>Endere&ccedil;amento IP</th><th>Endere&ccedil;o MAC</th></tr></thead>
             <tbody>$($redeHtml -join "`n")</tbody>
         </table>
     </div>
 
     <div class="section">
-        <h2>5. Softwares Instalados ($($softwares.Count) programas)</h2>
+        <h2>7. Diagn&oacute;stico de Conectividade &amp; Internet</h2>
+        <table>
+            <tbody>
+                <tr><td style="width:220px;"><strong>IP P&uacute;blico / Provedor</strong></td><td>$(Get-HtmlEnc $ipPublicoTexto)</td></tr>
+                <tr><td><strong>Velocidade Estimada (Download)</strong></td><td>$(Get-HtmlEnc $velocidadeTexto)</td></tr>
+            </tbody>
+        </table>
+        <br>
+        <table>
+            <thead><tr><th>Destino</th><th>Endere&ccedil;o</th><th>Lat&ecirc;ncia / Status</th></tr></thead>
+            <tbody>$($pingHtml -join "`n")</tbody>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>8. Softwares Instalados ($($softwares.Count) programas)</h2>
         <table>
             <thead><tr><th>Programa</th><th style="width:150px;">Vers&atilde;o</th><th style="width:260px;">Fabricante</th></tr></thead>
             <tbody>$($softHtml -join "`n")</tbody>
@@ -250,6 +488,7 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}
 th{text-align:left;padding:10px;background:#f8fafc;color:#64748b;border-bottom:1px solid #e2e8f0}
 td{padding:10px;border-bottom:1px solid #e2e8f0}
 .badge-ok{background:#dcfce7;color:#166534;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700}
+.badge-warn{background:#fef3c7;color:#92400e;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700}
 .badge-crit{background:#fee2e2;color:#991b1b;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700}
 .btn-print{background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);padding:9px 16px;border-radius:8px;cursor:pointer}
 .footer{text-align:center;font-size:12px;color:#64748b;margin-top:24px}
