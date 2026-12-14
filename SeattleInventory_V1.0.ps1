@@ -1,22 +1,28 @@
 # ============================================================
 # ROBO LR TECNOLOGIA
 # Modulo: Inventario Completo & Auditoria de Ativos
-# Versao 2.0.3 (Identidade Visual Robo LR Tecnologia)
+# Versao 2.0.4 (Identidade Visual Robo LR Tecnologia)
 # ============================================================
 
 [CmdletBinding()]
 param(
+    [string]$OutputDirectory,
     [switch]$SemPausaFinal,
     [switch]$NaoAbrirRelatorio
 )
 
 $ErrorActionPreference = 'Continue';
 $ProgressPreference = 'SilentlyContinue';
-$Versao = '2.0.3';
+$Versao = '2.0.4';
 $LogoUrlFallback = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png';
 
-$PastaBase       = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Inventario';
-$PastaRelatorios = Join-Path $PastaBase 'Relatorios';
+$PastaBase = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Inventario';
+$PastaRelatorios = if (-not [string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    $OutputDirectory
+} else {
+    Join-Path $PastaBase 'Relatorios'
+};
+
 foreach ($p in @($PastaBase, $PastaRelatorios)) {
     if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -ItemType Directory -Force | Out-Null; }
 }
