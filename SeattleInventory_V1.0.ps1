@@ -1,7 +1,8 @@
+$codigo = @'
 # ============================================================
 # ROBO LR TECNOLOGIA
 # Modulo: Diagnostico de Bancada, SMART & Auditoria de Ativos
-# Versao 2.3.3 (100% CIM/WMI - Imune a Cmdlets Ausentes)
+# Versao 2.4.0 (SMART Bruto WMI + Logs de Bad Block + CIM/WMI)
 # ============================================================
 
 [CmdletBinding()]
@@ -13,7 +14,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
-$Versao = '2.3.3'
+$Versao = '2.4.0'
 $LogoUrlFallback = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png'
 
 $PastaBase = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Inventario'
@@ -24,13 +25,13 @@ $PastaRelatorios = if (-not [string]::IsNullOrWhiteSpace($OutputDirectory)) {
 }
 
 $pastasCriar = @($PastaBase, $PastaRelatorios)
-foreach ($p in $pastasCriar) {
+for ($idx = 0; $idx -lt $pastasCriar.Count; $idx++) {
+    $p = $pastasCriar[$idx]
     if (-not (Test-Path -LiteralPath $p)) {
         New-Item -Path $p -ItemType Directory -Force | Out-Null
     }
 }
 
-# Importa biblioteca visual Robo-UI.ps1 se existir na mesma pasta
 $UiLibPath = Join-Path $PSScriptRoot 'Robo-UI.ps1'
 if (Test-Path -LiteralPath $UiLibPath) {
     . $UiLibPath
@@ -56,7 +57,6 @@ function Get-LogoUri {
     return $LogoUrlFallback
 }
 
-# Verifica privilegio de Administrador
 $ehAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 Clear-Host
@@ -65,11 +65,10 @@ Write-Host '====================================================================
 Write-Host "      ROBO LR TECNOLOGIA - DIAGNOSTICO DE BANCADA & AUDITORIA v$Versao" -ForegroundColor Cyan
 Write-Host '================================================================================' -ForegroundColor Cyan
 if (-not $ehAdmin) {
-    Write-Host '[AVISO] Executando sem privilegios de Administrador. Alguns dados SMART podem ficar limitados.' -ForegroundColor DarkYellow
+    Write-Host '[AVISO] Executando sem privilegios de Administrador. A leitura de SMART bruto (WMI) exige Admin.' -ForegroundColor DarkYellow
 }
 Write-Host '[1/6] Analisando hardware, chassi (Notebook/Desktop) e sensores...' -ForegroundColor Yellow
 
-# Lista de Diagnosticos Ocultos, Pontuacao e Plano de Correcao (Base 100 pontos - Somente Leitura)
 $scoreGeral = 100
 $achadosOcultos = New-Object System.Collections.Generic.List[PSObject]
 
@@ -94,7 +93,7 @@ function Add-Achado {
 }
 
 # ============================================================
-# 1. Hardware, Tipo de Equipamento (Notebook vs Desktop) e Bateria
+# 1. Hardware, Chassi e Bateria
 # ============================================================
 $cs       = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
 $bios     = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue
@@ -130,7 +129,6 @@ $serial     = if ($bios.SerialNumber) { $bios.SerialNumber } else { 'N/D' }
 $placaMae   = "$($bb.Manufacturer) $($bb.Product)".Trim()
 $biosVer    = "$($bios.SMBIOSBIOSVersion)".Trim()
 
-# Tempo ligado (Uptime)
 $uptimeTexto = 'N/D'
 if ($os.LastBootUpTime) {
     $span = (Get-Date) - $os.LastBootUpTime
@@ -143,7 +141,6 @@ if ($os.LastBootUpTime) {
     }
 }
 
-# Processadores
 if ($cpus.Count -gt 0) {
     $totalCores   = ($cpus | Measure-Object -Property NumberOfCores -Sum).Sum
     $totalThreads = ($cpus | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
@@ -155,7 +152,6 @@ if ($cpus.Count -gt 0) {
     $cpuCores = 'N/D'
 }
 
-# Temperatura CPU (ACPI ThermalZone)
 $tempCpuTexto = 'Nao exposta pelo sensor ACPI'
 try {
     $tz = @(Get-CimInstance -Namespace root\wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue)
@@ -179,7 +175,6 @@ try {
     }
 } catch {}
 
-# Memoria RAM e analise de Single/Dual Channel + Capacidade
 $ramTotalGB = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
 if ($ramTotalGB -lt 8) {
     Add-Achado -Categoria 'Memoria RAM' -Severidade 'Alerta' -Penalidade 10 `
@@ -201,7 +196,6 @@ $pentesRamHtml = for ($i = 0; $i -lt $mems.Count; $i++) {
     "<tr><td>$(Get-HtmlEnc $m.DeviceLocator)</td><td>${cap} GB</td><td>$vel</td><td>$(Get-HtmlEnc $m.Manufacturer)</td><td>$(Get-HtmlEnc $m.PartNumber)</td></tr>"
 }
 
-# Saude da Bateria (exclusivo para Notebook)
 $bateriaHtml = ''
 if ($ehNotebook) {
     $batStatic = @(Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue)
@@ -248,14 +242,71 @@ for ($i = 0; $i -lt $gpus.Count; $i++) {
 $gpuNome = $listaGpus -join ' / '
 
 # ============================================================
-# 2. Saude Avancada de SSD / HDD (Padrao CrystalDiskInfo)
+# 2. Saude Profunda SMART (Atributos Brutos WMI + Logs Kernel + Storage)
 # ============================================================
-Write-Host '[2/6] Executando auditoria SMART de SSD/HDD (Padrao CrystalDiskInfo)...' -ForegroundColor Yellow
+Write-Host '[2/6] Executando auditoria profunda SMART (Atributos Brutos + Logs de Disco)...' -ForegroundColor Yellow
 
 $disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue)
 $vols  = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' })
-$smartPredict = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue)
 $temCmdStorageRel = [bool](Get-Command Get-StorageReliabilityCounter -ErrorAction SilentlyContinue)
+
+# Decodificacao dos registros SMART brutos (MSStorageDriver_ATAPISmartData)
+$smartBrutoPorInstancia = @{}
+try {
+    $rawSmartList = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_ATAPISmartData -ErrorAction SilentlyContinue)
+    for ($r = 0; $r -lt $rawSmartList.Count; $r++) {
+        $item = $rawSmartList[$r]
+        $vs = $item.VendorSpecific
+        if ($vs -and $vs.Length -ge 362) {
+            $attrs = @{}
+            for ($offset = 2; $offset -le 350; $offset += 12) {
+                $attrId = [int]$vs[$offset]
+                if ($attrId -eq 0) { continue }
+                # Valor bruto (6 bytes little-endian a partir de offset + 5)
+                [uint64]$rawVal = [uint64]$vs[$offset + 5] +
+                                  ([uint64]$vs[$offset + 6] * 256) +
+                                  ([uint64]$vs[$offset + 7] * 65536) +
+                                  ([uint64]$vs[$offset + 8] * 16777216)
+                $attrs[$attrId] = [PSCustomObject]@{
+                    Id      = $attrId
+                    Current = [int]$vs[$offset + 3]
+                    Worst   = [int]$vs[$offset + 4]
+                    Raw     = $rawVal
+                    TempLow = [int]$vs[$offset + 5]
+                }
+            }
+            $smartBrutoPorInstancia[$item.InstanceName.ToUpper()] = $attrs
+        }
+    }
+} catch {}
+
+# Mapeamento de status de falha prevista por InstanceName
+$predictPorInstancia = @{}
+try {
+    $predList = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue)
+    for ($p = 0; $p -lt $predList.Count; $p++) {
+        $predictPorInstancia[$predList[$p].InstanceName.ToUpper()] = [bool]$predList[$p].PredictFailure
+    }
+} catch {}
+
+# Mapeamento Win32_DiskDrive (Index -> PNPDeviceID e Serial)
+$win32Drives = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue)
+
+# Verificacao de erros reais de Bad Block / I/O no log do Kernel (ultimos 30 dias)
+$dataLimiteLogs = (Get-Date).AddDays(-30)
+$errosBadBlockPorDisco = @{}
+try {
+    $evDisk = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='disk'; StartTime=$dataLimiteLogs } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Id -in @(7, 11, 51, 153) })
+    for ($e = 0; $e -lt $evDisk.Count; $e++) {
+        $msg = $evDisk[$e].Message
+        if ($msg -match 'Harddisk(\d+)|DR(\d+)') {
+            $numD = if ($matches[1]) { $matches[1] } else { $matches[2] }
+            if (-not $errosBadBlockPorDisco.ContainsKey($numD)) { $errosBadBlockPorDisco[$numD] = 0 }
+            $errosBadBlockPorDisco[$numD]++
+        }
+    }
+} catch {}
 
 $temSsdNoSistema = $false
 $discosHtml = for ($i = 0; $i -lt $disks.Count; $i++) {
@@ -264,57 +315,148 @@ $discosHtml = for ($i = 0; $i -lt $disks.Count; $i++) {
     $tam = [math]::Round($d.Size / 1GB, 0)
     $rel = if ($temCmdStorageRel) { $d | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue } else { $null }
 
+    # Vincula o Win32_DiskDrive correspondente para achar a InstanceName exata do WMI SMART
+    $w32Match = $null
+    for ($w = 0; $w -lt $win32Drives.Count; $w++) {
+        if ([string]$win32Drives[$w].Index -eq [string]$d.DeviceId) {
+            $w32Match = $win32Drives[$w]
+            break
+        }
+    }
+
+    $attrsDisco = $null
+    $falhaPrevistaDisco = $false
+    if ($w32Match -and $w32Match.PNPDeviceID) {
+        $pnpPrefix = $w32Match.PNPDeviceID.ToUpper()
+        foreach ($k in $smartBrutoPorInstancia.Keys) {
+            if ($k.StartsWith($pnpPrefix)) {
+                $attrsDisco = $smartBrutoPorInstancia[$k]
+                break
+            }
+        }
+        foreach ($k in $predictPorInstancia.Keys) {
+            if ($k.StartsWith($pnpPrefix) -and $predictPorInstancia[$k]) {
+                $falhaPrevistaDisco = $true
+            }
+        }
+    }
+
+    # Extrai atributos SMART criticos (05, C5, C6, C7, 09, C2)
+    $setoresRealocados = 0   # ID 05
+    $setoresPendentes  = 0   # ID C5 (197)
+    $setoresIncorrig   = 0   # ID C6 (198)
+    $errosCrcCabo      = 0   # ID C7 (199)
+    $horasSmartBruto   = 0   # ID 09 (9)
+    $tempSmartBruto    = 0   # ID C2 (194) ou BE (190)
+
+    if ($attrsDisco) {
+        if ($attrsDisco.ContainsKey(5))   { $setoresRealocados = [int]$attrsDisco[5].Raw }
+        if ($attrsDisco.ContainsKey(197)) { $setoresPendentes  = [int]$attrsDisco[197].Raw }
+        if ($attrsDisco.ContainsKey(198)) { $setoresIncorrig   = [int]$attrsDisco[198].Raw }
+        if ($attrsDisco.ContainsKey(199)) { $errosCrcCabo      = [int]$attrsDisco[199].Raw }
+        if ($attrsDisco.ContainsKey(9))   { $horasSmartBruto   = [int]$attrsDisco[9].Raw }
+        if ($attrsDisco.ContainsKey(194) -and $attrsDisco[194].TempLow -gt 0 -and $attrsDisco[194].TempLow -lt 100) {
+            $tempSmartBruto = $attrsDisco[194].TempLow
+        } elseif ($attrsDisco.ContainsKey(190) -and $attrsDisco[190].TempLow -gt 0 -and $attrsDisco[190].TempLow -lt 100) {
+            $tempSmartBruto = $attrsDisco[190].TempLow
+        }
+    }
+
+    $errosKernelDisco = 0
+    if ($errosBadBlockPorDisco.ContainsKey([string]$d.DeviceId)) {
+        $errosKernelDisco = $errosBadBlockPorDisco[[string]$d.DeviceId]
+    }
+
+    # Horas de uso (prioriza StorageReliability, senao usa atributo 09 do SMART)
+    $horasFinal = if ($rel -and $null -ne $rel.PowerOnHours -and $rel.PowerOnHours -gt 0) {
+        [int]$rel.PowerOnHours
+    } elseif ($horasSmartBruto -gt 0) {
+        $horasSmartBruto
+    } else {
+        0
+    }
+    $horasTexto = if ($horasFinal -gt 0) { "$horasFinal h" } else { 'N/D' }
+
+    # Temperatura (prioriza StorageReliability, senao usa atributo C2/BE do SMART)
+    $tempFinal = if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) {
+        [int]$rel.Temperature
+    } elseif ($tempSmartBruto -gt 0) {
+        $tempSmartBruto
+    } else {
+        0
+    }
+    $tempDiscoTexto = if ($tempFinal -gt 0) { "$tempFinal &deg;C" } else { 'N/D' }
+
+    if ($tempFinal -ge 60) {
+        Add-Achado -Categoria 'Armazenamento' -Severidade 'Critico' -Penalidade 15 `
+            -Titulo "Temperatura critica no disco $($d.FriendlyName) ($tempFinal C)" `
+            -CausaRaiz "Controladora NVMe/SATA operando acima do limite termico, causando Thermal Throttling." `
+            -CorrecaoSugerida "Instalar dissipador termico (heatsink) no SSD M.2 e melhorar a ventilacao do gabinete."
+    } elseif ($tempFinal -ge 50) {
+        Add-Achado -Categoria 'Armazenamento' -Severidade 'Alerta' -Penalidade 6 `
+            -Titulo "Disco $($d.FriendlyName) operando quente ($tempFinal C)" `
+            -CausaRaiz "Dissipacao termica insuficiente proximo ao slot M.2 ou baia de disco." `
+            -CorrecaoSugerida "Verificar fluxo de ar sobre a unidade de armazenamento."
+    }
+
+    # Vida util (Somente valida % para SSDs internos com telemetria real; nunca assume 100% em HDD ou USB cego)
     $vidaRestanteTexto = 'N/D'
     $vidaRestantePct   = $null
-    if ($rel -and $null -ne $rel.Wear -and $rel.Wear -ge 0 -and $rel.Wear -le 100) {
+    $ehUsb = ($d.BusType -eq 'USB')
+    $temTelemetriaSsd = ($d.MediaType -eq 'SSD' -and -not $ehUsb -and $rel -and $null -ne $rel.Wear -and $rel.Wear -ge 0 -and $rel.Wear -le 100 -and ($rel.Wear -gt 0 -or $horasFinal -gt 0))
+    if ($temTelemetriaSsd) {
         $vidaRestantePct = 100 - [int]$rel.Wear
         $vidaRestanteTexto = "$vidaRestantePct% restante"
     }
 
-    $tempDiscoTexto = 'N/D'
-    if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) {
-        $tempDiscoTexto = "$($rel.Temperature) &deg;C"
-        if ($rel.Temperature -ge 60) {
-            Add-Achado -Categoria 'Armazenamento' -Severidade 'Critico' -Penalidade 15 `
-                -Titulo "Temperatura critica no disco $($d.FriendlyName) ($($rel.Temperature) C)" `
-                -CausaRaiz "Controladora NVMe/SATA operando acima do limite termico, causando Thermal Throttling (lentidao brusca)." `
-                -CorrecaoSugerida "Instalar dissipador termico (heatsink) no SSD M.2 e melhorar a ventilacao do gabinete."
-        } elseif ($rel.Temperature -ge 50) {
-            Add-Achado -Categoria 'Armazenamento' -Severidade 'Alerta' -Penalidade 6 `
-                -Titulo "Disco $($d.FriendlyName) operando quente ($($rel.Temperature) C)" `
-                -CausaRaiz "Dissipacao termica insuficiente proximo ao slot M.2 ou baia de disco." `
-                -CorrecaoSugerida "Verificar fluxo de ar sobre a unidade de armazenamento."
-        }
+    $errosLeitura = if ($rel -and $null -ne $rel.ReadErrorsUncorrected) { [int]$rel.ReadErrorsUncorrected } else { 0 }
+    $errosEscrita = if ($rel -and $null -ne $rel.WriteErrorsUncorrected) { [int]$rel.WriteErrorsUncorrected } else { 0 }
+    $totalSetoresRuins = $setoresRealocados + $setoresPendentes + $setoresIncorrig
+    $totalErros = $errosLeitura + $errosEscrita + $totalSetoresRuins + $errosKernelDisco
+
+    # Detalhes tecnicos dos erros encontrados
+    $detalhesSmartLista = @()
+    if ($setoresPendentes -gt 0)  { $detalhesSmartLista += "Pendentes (C5): $setoresPendentes" }
+    if ($setoresRealocados -gt 0) { $detalhesSmartLista += "Realocados (05): $setoresRealocados" }
+    if ($setoresIncorrig -gt 0)   { $detalhesSmartLista += "Incorrigiveis (C6): $setoresIncorrig" }
+    if ($errosCrcCabo -gt 0)      { $detalhesSmartLista += "Erros Cabo CRC (C7): $errosCrcCabo" }
+    if ($errosKernelDisco -gt 0)  { $detalhesSmartLista += "Eventos I/O Windows: $errosKernelDisco" }
+    $detalheSmartHtml = if ($detalhesSmartLista.Count -gt 0) {
+        "<br><small style='color:#dc2626;font-weight:600;'>$(Get-HtmlEnc ($detalhesSmartLista -join ' | '))</small>"
+    } elseif ($ehUsb) {
+        "<br><small style='color:#64748b;'>Adaptador USB (SMART limitado pela ponte USB)</small>"
+    } else {
+        ""
     }
 
-    $horasTexto    = if ($rel -and $null -ne $rel.PowerOnHours -and $rel.PowerOnHours -gt 0) { "$($rel.PowerOnHours) h" } else { 'N/D' }
-    $errosLeitura  = if ($rel -and $null -ne $rel.ReadErrorsUncorrected) { [int]$rel.ReadErrorsUncorrected } else { 0 }
-    $errosEscrita  = if ($rel -and $null -ne $rel.WriteErrorsUncorrected) { [int]$rel.WriteErrorsUncorrected } else { 0 }
-    $totalErros    = $errosLeitura + $errosEscrita
-
-    $falhaPrevista = $false
-    for ($j = 0; $j -lt $smartPredict.Count; $j++) {
-        if ($smartPredict[$j].PredictFailure -eq $true) { $falhaPrevista = $true }
-    }
-
-    if ($falhaPrevista -or $d.HealthStatus -ne 'Healthy' -or ($null -ne $vidaRestantePct -and $vidaRestantePct -le 10) -or $totalErros -gt 0) {
+    # Classificacao rigorosa (estilo CrystalDiskInfo: Crítico / Alerta / Saudável)
+    if ($falhaPrevistaDisco -or $d.HealthStatus -ne 'Healthy' -or $setoresPendentes -gt 0 -or $setoresIncorrig -gt 0 -or $setoresRealocados -ge 10 -or $errosKernelDisco -ge 3 -or ($null -ne $vidaRestantePct -and $vidaRestantePct -le 10)) {
         $statusCdi = "<span class='badge badge-crit'>Cr&iacute;tico / Risco</span>"
         Add-Achado -Categoria 'Armazenamento' -Severidade 'Critico' -Penalidade 30 `
-            -Titulo "Risco iminente de falha no disco $($d.FriendlyName)" `
-            -CausaRaiz "SMART reportou falha prevista, setores defeituosos ($totalErros erros) ou fim da vida util ($vidaRestanteTexto)." `
-            -CorrecaoSugerida "PRIORIDADE MAXIMA: Realizar backup imediato dos dados do cliente e substituir a unidade antes de clonar ou formatar."
-    } elseif ($null -ne $vidaRestantePct -and $vidaRestantePct -le 30) {
-        $statusCdi = "<span class='badge badge-warn'>Alerta ($vidaRestantePct%)</span>"
-        Add-Achado -Categoria 'Armazenamento' -Severidade 'Alerta' -Penalidade 12 `
-            -Titulo "Desgaste avancado no SSD $($d.FriendlyName) ($vidaRestantePct% restante)" `
-            -CausaRaiz "Celulas de memoria flash atingiram mais de 70% do limite de gravacao (TBW)." `
-            -CorrecaoSugerida "Alertar o cliente sobre desgaste natural e orcar substituicao preventiva do SSD."
+            -Titulo "Disco $($d.FriendlyName) com defeito fisico ou setores ruins" `
+            -CausaRaiz "Detectados setores defeituosos/pendentes ($($detalhesSmartLista -join ', ')) ou falha SMART prevista." `
+            -CorrecaoSugerida "PRIORIDADE MAXIMA: Realizar backup imediato dos dados do cliente e substituir o disco. Nao formatar nem reutilizar esta unidade."
+    } elseif ($setoresRealocados -gt 0 -or $errosCrcCabo -ge 5 -or $errosKernelDisco -gt 0 -or ($null -ne $vidaRestantePct -and $vidaRestantePct -le 30)) {
+        $motivoAlerta = if ($null -ne $vidaRestantePct -and $vidaRestantePct -le 30) { "$vidaRestantePct%" } else { "Aten&ccedil;&atilde;o SMART" }
+        $statusCdi = "<span class='badge badge-warn'>Alerta ($motivoAlerta)</span>"
+        Add-Achado -Categoria 'Armazenamento' -Severidade 'Alerta' -Penalidade 14 `
+            -Titulo "Alerta SMART no disco $($d.FriendlyName)" `
+            -CausaRaiz "Anomalias detectadas na leitura SMART: $($detalhesSmartLista -join ', ') (Vida util: $vidaRestanteTexto)." `
+            -CorrecaoSugerida "Verificar cabo SATA/alimentacao (se houver erro CRC C7), monitorar evolucao dos setores realocados e orcar substituicao preventiva."
     } else {
-        $labelOk = if ($null -ne $vidaRestantePct) { "Saud&aacute;vel ($vidaRestantePct%)" } else { "Saud&aacute;vel" }
+        $labelOk = if ($null -ne $vidaRestantePct) {
+            "Saud&aacute;vel ($vidaRestantePct%)"
+        } elseif ($ehUsb) {
+            "OK (Via USB)"
+        } elseif ($d.MediaType -eq 'HDD') {
+            "Saud&aacute;vel (HDD)"
+        } else {
+            "Saud&aacute;vel"
+        }
         $statusCdi = "<span class='badge badge-ok'>$labelOk</span>"
     }
 
-    "<tr><td><strong>$(Get-HtmlEnc $d.FriendlyName)</strong><br><small style='color:#64748b;'>S/N: $(Get-HtmlEnc $d.SerialNumber)</small></td><td>$(Get-HtmlEnc $d.MediaType) ($(Get-HtmlEnc $d.BusType))</td><td>${tam} GB</td><td>$tempDiscoTexto</td><td>$horasTexto</td><td>$totalErros</td><td>$statusCdi</td></tr>"
+    "<tr><td><strong>$(Get-HtmlEnc $d.FriendlyName)</strong><br><small style='color:#64748b;'>S/N: $(Get-HtmlEnc $d.SerialNumber)</small>$detalheSmartHtml</td><td>$(Get-HtmlEnc $d.MediaType) ($(Get-HtmlEnc $d.BusType))</td><td>${tam} GB</td><td>$tempDiscoTexto</td><td>$horasTexto</td><td>$totalErros</td><td>$statusCdi</td></tr>"
 }
 
 if ($disks.Count -gt 0 -and -not $temSsdNoSistema) {
@@ -339,11 +481,10 @@ $volsHtml = for ($i = 0; $i -lt $vols.Count; $i++) {
 }
 
 # ============================================================
-# 3. Auditoria Profunda de Bancada (BSOD, Drivers, Energia, Boot)
+# 3. Auditoria de Bancada
 # ============================================================
 Write-Host '[3/6] Inspecionando logs de Tela Azul (BSOD), drivers e gargalos do Windows...' -ForegroundColor Yellow
 
-$dataLimiteLogs = (Get-Date).AddDays(-30)
 $qtdKernelPower = 0
 $qtdBsod = 0
 try {
@@ -493,7 +634,7 @@ $textoUpdate = if ($ultimoKb -and $ultimoKb.InstalledOn) {
 }
 
 # ============================================================
-# 5. Placas de Rede, Sinal Wi-Fi e Testes de 3 Provedores no Brasil
+# 5. Rede e 3 Provedores no Brasil
 # ============================================================
 Write-Host '[5/6] Analisando Wi-Fi e testando 3 provedores de internet no Brasil...' -ForegroundColor Yellow
 
@@ -587,7 +728,6 @@ if (-not $redeHtml) {
     $redeHtml = @("<tr><td colspan='4'>Nenhuma interface de rede identificada.</td></tr>")
 }
 
-# Testes em 3 Provedores / Backbones Diferentes no Brasil + Gateway Local
 $alvosBrasil = @()
 if ($gatewayPrincipal) {
     $alvosBrasil += [PSCustomObject]@{ Provedor = 'Rede Local (Roteador / Gateway)'; Host = $gatewayPrincipal; Tipo = 'LAN / Wi-Fi Local' }
@@ -632,7 +772,6 @@ if ($provedoresFalhos -ge 2) {
         -CorrecaoSugerida "Testar DNS manual (1.1.1.1 / 8.8.8.8), reiniciar ONT/roteador e verificar status do link com a operadora."
 }
 
-# IP Publico e Teste Rapido de Download (Cloudflare Brasil)
 $ipPublicoTexto  = 'Sem acesso externo'
 $velocidadeTexto = 'N/D'
 $mbpsMedido      = 0
@@ -665,7 +804,7 @@ try {
 }
 
 # ============================================================
-# 6. Softwares Instalados e Geracao dos Relatorios (HTML + JSON)
+# 6. Softwares e Relatorios
 # ============================================================
 Write-Host '[6/6] Consolidando plano de correcao, softwares e salvando HTML + JSON...' -ForegroundColor Yellow
 
@@ -802,9 +941,9 @@ $corpoHtml = @"
     </div>
 
     <div class="section">
-        <h2>3. Sa&uacute;de de Armazenamento SMART (Padr&atilde;o CrystalDiskInfo)</h2>
+        <h2>3. Sa&uacute;de de Armazenamento SMART (Atributos Brutos + Logs Kernel)</h2>
         <table>
-            <thead><tr><th>Unidade F&iacute;sica</th><th>Tipo / Barramento</th><th>Capacidade</th><th>Temp.</th><th>Horas Uso</th><th>Erros</th><th>Status SMART</th></tr></thead>
+            <thead><tr><th>Unidade F&iacute;sica</th><th>Tipo / Barramento</th><th>Capacidade</th><th>Temp.</th><th>Horas Uso</th><th>Erros / Setores</th><th>Status SMART</th></tr></thead>
             <tbody>$($discosHtml -join "`n")</tbody>
         </table>
         <br>
@@ -927,3 +1066,8 @@ if (-not $SemPausaFinal) {
     Write-Host 'Pressione qualquer tecla para voltar...' -ForegroundColor DarkGray
     try { [void][Console]::ReadKey($true) } catch {}
 }
+'@
+
+$destino = "$env:USERPROFILE\Desktop\Inventario-Bancada.ps1"
+Set-Content -LiteralPath $destino -Value $codigo -Encoding UTF8
+Write-Host "Arquivo salvo limpo em: $destino" -ForegroundColor Green
