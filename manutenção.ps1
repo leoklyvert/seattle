@@ -1,14 +1,14 @@
 # ============================================================
 # ROBO LR TECNOLOGIA
 # Modulo: Diagnostico Primario & Manutencao Inteligente (Autonomo)
-# Versao 4.1.3
+# Versao 4.2.0
 #
 # Fluxo em 3 Fases (Zero-Interacao):
 # - FASE 1 (Diagnostico): Analisa HDD vs SSD, espaco livre, RAM instalada/uso,
-#   carga de CPU, uptime, Top processos consumidores e volume de lixo acumulado.
+#   carga de CPU, uptime, Top processos, Wi-Fi (banda/sinal) e volume de lixo.
 # - FASE 2 (Manutencao): Aplica backup/rollback, desativa UAC, remove OneDrive
 #   e bloatwares, destrava CPU/RAM, ajusta servicos conforme o hardware,
-#   limpa caches e otimiza disco/rede.
+#   limpa caches, otimiza disco e executa reparo completo de rede/DNS/Wi-Fi.
 # - FASE 3 (Relatorio): Exibe resumo no console e gera Laudo Visual HTML
 #   com a logomarca oficial da LR Tecnologia.
 #
@@ -23,16 +23,15 @@ param(
 )
 
 $ErrorActionPreference = 'Continue';
-$ProgressPreference = 'SilentlyContinue';
-$Versao = '4.1.3';
+$ProgressPreference = 'SilentlyContinue';$Versao = '4.2.0';
 $LogoUrlGitHub = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png';
 
-$PastaBase       = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Manutencao';
-$PastaLogs       = Join-Path $PastaBase 'Logs';
-$PastaBackups    = Join-Path $PastaBase 'Backups';
-$PastaRelatorios = Join-Path $PastaBase 'Relatorios';
+$PastaBase       = Join-Path$env:ProgramData 'LR Tecnologia\Robo\Manutencao';
+$PastaLogs       = Join-Path$PastaBase 'Logs';
+$PastaBackups    = Join-Path$PastaBase 'Backups';
+$PastaRelatorios = Join-Path$PastaBase 'Relatorios';
 
-foreach ($Pasta in @($PastaBase, $PastaLogs, $PastaBackups, $PastaRelatorios)) {
+foreach ($Pasta in @($PastaBase,$PastaLogs, $PastaBackups,$PastaRelatorios)) {
     try {
         if (-not (Test-Path -LiteralPath $Pasta)) {
             New-Item -Path $Pasta -ItemType Directory -Force | Out-Null;
@@ -40,9 +39,9 @@ foreach ($Pasta in @($PastaBase, $PastaLogs, $PastaBackups, $PastaRelatorios)) {
     } catch {}
 }
 
-$ArquivoLog     = Join-Path $PastaLogs 'Robo-LR-Manutencao.log';
-$ArquivoEstado  = Join-Path $PastaBackups 'Estado-Original.json';
-$ScriptReversao = Join-Path $PastaBackups 'Reverter-Manutencao.ps1';
+$ArquivoLog     = Join-Path$PastaLogs 'Robo-LR-Manutencao.log';
+$ArquivoEstado  = Join-Path$PastaBackups 'Estado-Original.json';
+$ScriptReversao = Join-Path$PastaBackups 'Reverter-Manutencao.ps1';
 
 # ============================================================
 # FUNCOES AUXILIARES
@@ -51,8 +50,8 @@ $ScriptReversao = Join-Path $PastaBackups 'Reverter-Manutencao.ps1';
 function Write-Log {
     param([string]$Mensagem)
     try {
-        $linha = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - $Mensagem";
-        Add-Content -LiteralPath $ArquivoLog -Encoding UTF8 -Value $linha;
+        $linha = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') -$Mensagem";
+        Add-Content -LiteralPath $ArquivoLog -Encoding UTF8 -Value$linha;
     } catch {}
 }
 
@@ -84,7 +83,7 @@ function Get-LogoDataUri {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;
         $wc = New-Object System.Net.WebClient;
         $bytes = $wc.DownloadData($Url);
-        if ($bytes -and $bytes.Length -gt 0) {
+        if ($bytes -and$bytes.Length -gt 0) {
             $b64 = [Convert]::ToBase64String($bytes);
             return "data:image/png;base64,$b64";
         }
@@ -94,31 +93,31 @@ function Get-LogoDataUri {
 
 function Get-FolderSize {
     param([string]$Caminho)
-    if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath $Caminho -PathType Container)) {
+    if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath$Caminho -PathType Container)) {
         return [long]0;
     }
     try {
-        $s = (Get-ChildItem -LiteralPath $Caminho -Force -File -Recurse -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum;
-        if ($null -eq $s) { return [long]0 }
+        $s = (Get-ChildItem -LiteralPath$Caminho -Force -File -Recurse -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum;
+        if ($null -eq$s) { return [long]0 }
         return [long]$s;
     } catch { return [long]0 }
 }
 
 function Clear-FolderSafe {
     param([string]$Caminho, [string]$Descricao)
-    if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath $Caminho -PathType Container)) {
+    if ([string]::IsNullOrWhiteSpace($Caminho) -or -not (Test-Path -LiteralPath$Caminho -PathType Container)) {
         return [long]0;
     }
-    $antes = Get-FolderSize -Caminho $Caminho;
+    $antes = Get-FolderSize -Caminho$Caminho;
     foreach ($item in @(Get-ChildItem -LiteralPath $Caminho -Force -ErrorAction SilentlyContinue)) {
         try {
             Remove-Item -LiteralPath $item.FullName -Force -Recurse -ErrorAction Stop;
         } catch {}
     }
-    $depois   = Get-FolderSize -Caminho $Caminho;
-    $liberado = [Math]::Max([long]0, ($antes - $depois));
+    $depois   = Get-FolderSize -Caminho$Caminho;
+    $liberado = [Math]::Max([long]0, ($antes -$depois));
     if ($liberado -gt 0) {
-        Write-Log "Limpeza [$Descricao]: $(Format-ByteSize $liberado) liberados.";
+        Write-Log "Limpeza [$Descricao]: $(Format-ByteSize$liberado) liberados.";
     }
     return $liberado;
 }
@@ -134,11 +133,11 @@ function Set-RegistryValueSafe {
         if (-not (Test-Path -LiteralPath $Path)) {
             New-Item -Path $Path -Force -ErrorAction Stop | Out-Null;
         }
-        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null;
-        Write-Log "Registro ajustado: $Path -> $Name = $Value ($Type)";
+        New-ItemProperty -Path $Path -Name$Name -Value $Value -PropertyType$Type -Force -ErrorAction Stop | Out-Null;
+        Write-Log "Registro ajustado: $Path ->$Name = $Value ($Type)";
         return $true;
     } catch {
-        Write-Log "Falha registro $Path -> $Name : $($_.Exception.Message)";
+        Write-Log "Falha registro $Path ->$Name : $($_.Exception.Message)";
         return $false;
     }
 }
@@ -159,7 +158,7 @@ function Invoke-RollbackTotal {
     }
 
     if (Test-Path -LiteralPath $ScriptReversao) {
-        Write-Host 'Restaurando servicos, UAC, plano de energia e chaves do Registro...' -ForegroundColor Cyan;
+        Write-Host 'Restaurando servicos, UAC, plano de energia, DNS e chaves do Registro...' -ForegroundColor Cyan;
         & $ScriptReversao;
         Write-Host 'Reversao concluida com sucesso! Recomenda-se reiniciar o computador.' -ForegroundColor Green;
         Write-Log 'Rollback total executado pelo usuario.';
@@ -195,8 +194,7 @@ Write-Host '>>> FASE 1: EXECUTANDO DIAGNOSTICO PRIMARIO DO COMPUTADOR...' -Foreg
 
 $diagnosticoItens = New-Object System.Collections.Generic.List[PSCustomObject];
 function Add-DiagItem {
-    param([string]$Severidade, [string]$Item, [string]$Detalhes)
-    $diagnosticoItens.Add([PSCustomObject]@{
+    param([string]$Severidade, [string]$Item, [string]$Detalhes)$diagnosticoItens.Add([PSCustomObject]@{
         Severidade = $Severidade;
         Item       = $Item;
         Detalhes   = $Detalhes
@@ -204,36 +202,32 @@ function Add-DiagItem {
 }
 
 # 1.1 Tipo de Equipamento (Notebook vs Desktop)
-$temBateria = $false;
+$temBateria =$false;
 try {
     $bat = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue);
-    if ($bat.Count -gt 0) { $temBateria = $true; }
+    if ($bat.Count -gt 0) { $temBateria =$true; }
 } catch {}
 $tipoEquipamento = if ($temBateria) { 'Notebook' } else { 'Desktop' };
 
 # 1.2 Armazenamento Principal (HDD Mecanico vs SSD/NVMe e Espaco Livre)
 $tipoDiscoPrincipal = 'Desconhecido';
-$isHddMecanico = $false;
+$isHddMecanico =$false;
 $espacoLivrePct = 100;
 $espacoLivreGB = 0;
 $espacoTotalGB = 0;
 
 try {
     $sysDriveLetter = ($env:SystemDrive -replace ':', '');
-    $vol = Get-Volume -DriveLetter $sysDriveLetter -ErrorAction SilentlyContinue;
-    if ($vol -and $vol.Size -gt 0) {
-        $espacoLivreGB = [math]::Round($vol.SizeRemaining / 1GB, 1);
-        $espacoTotalGB = [math]::Round($vol.Size / 1GB, 1);
-        $espacoLivrePct = [math]::Round(($vol.SizeRemaining / $vol.Size) * 100, 1);
+    $vol = Get-Volume -DriveLetter$sysDriveLetter -ErrorAction SilentlyContinue;
+    if ($vol -and $vol.Size -gt 0) {$espacoLivreGB = [math]::Round($vol.SizeRemaining / 1GB, 1);$espacoTotalGB = [math]::Round($vol.Size / 1GB, 1);$espacoLivrePct = [math]::Round(($vol.SizeRemaining / $vol.Size) * 100, 1);
     }
-    $part = Get-Partition -DriveLetter $sysDriveLetter -ErrorAction SilentlyContinue;
-    $disk = if ($part) { Get-PhysicalDisk -DeviceNumber $part.DiskNumber -ErrorAction SilentlyContinue } else { $null };
+    $part = Get-Partition -DriveLetter$sysDriveLetter -ErrorAction SilentlyContinue;
+    $disk = if ($part) { Get-PhysicalDisk -DeviceNumber $part.DiskNumber -ErrorAction SilentlyContinue } else {$null };
     if ($disk) {
-        if ($disk.BusType -eq 'NVMe') { $tipoDiscoPrincipal = 'SSD NVMe'; }
-        elseif ($disk.MediaType -eq 'SSD') { $tipoDiscoPrincipal = 'SSD'; }
-        elseif ($disk.MediaType -eq 'HDD') {
-            $tipoDiscoPrincipal = 'HDD Mecanico';
-            $isHddMecanico = $true;
+        if ($disk.BusType -eq 'NVMe') {$tipoDiscoPrincipal = 'SSD NVMe'; }
+        elseif ($disk.MediaType -eq 'SSD') {$tipoDiscoPrincipal = 'SSD'; }
+        elseif ($disk.MediaType -eq 'HDD') {$tipoDiscoPrincipal = 'HDD Mecanico';
+            $isHddMecanico =$true;
         } else {
             $tipoDiscoPrincipal = "$($disk.MediaType) ($($disk.BusType))";
         }
@@ -247,9 +241,9 @@ if ($isHddMecanico) {
 }
 
 if ($espacoLivrePct -lt 10) {
-    Add-DiagItem -Severidade 'CRITICO' -Item 'Espaco em Disco Critico' -Detalhes "Apenas $espacoLivreGB GB livres ($espacoLivrePct% de $espacoTotalGB GB). Risco de travamento.";
+    Add-DiagItem -Severidade 'CRITICO' -Item 'Espaco em Disco Critico' -Detalhes "Apenas $espacoLivreGB GB livres ($espacoLivrePct\% de$espacoTotalGB GB). Risco de travamento.";
 } elseif ($espacoLivrePct -lt 20) {
-    Add-DiagItem -Severidade 'ATENCAO' -Item 'Espaco em Disco Baixo' -Detalhes "$espacoLivreGB GB livres ($espacoLivrePct% de $espacoTotalGB GB).";
+    Add-DiagItem -Severidade 'ATENCAO' -Item 'Espaco em Disco Baixo' -Detalhes "$espacoLivreGB GB livres ($espacoLivrePct\% de$espacoTotalGB GB).";
 } else {
     Add-DiagItem -Severidade 'OK' -Item 'Espaco em Disco' -Detalhes "$espacoLivreGB GB livres ($espacoLivrePct% disponivel).";
 }
@@ -264,9 +258,8 @@ try {
         $ramLivreKB = [long]$osInfo.FreePhysicalMemory;
     }
 } catch {}
-$ramTotalGB = [math]::Round($ramTotalKB / 1MB, 1);
-$ramUsadaGB = [math]::Round(($ramTotalKB - $ramLivreKB) / 1MB, 1);
-$ramUsoPct  = [math]::Round((($ramTotalKB - $ramLivreKB) / $ramTotalKB) * 100, 0);
+$ramTotalGB = [math]::Round($ramTotalKB / 1MB, 1);$ramUsadaGB = [math]::Round(($ramTotalKB -$ramLivreKB) / 1MB, 1);
+$ramUsoPct  = [math]::Round((($ramTotalKB - $ramLivreKB) /$ramTotalKB) * 100, 0);
 $poucaRam   = ($ramTotalGB -le 8.2);
 
 if ($ramTotalGB -le 4.2) {
@@ -278,11 +271,11 @@ if ($ramTotalGB -le 4.2) {
 }
 
 if ($ramUsoPct -ge 85) {
-    Add-DiagItem -Severidade 'CRITICO' -Item "Consumo Alto de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de $ramTotalGB GB em uso no momento.";
+    Add-DiagItem -Severidade 'CRITICO' -Item "Consumo Alto de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de$ramTotalGB GB em uso no momento.";
 } elseif ($ramUsoPct -ge 70) {
-    Add-DiagItem -Severidade 'ATENCAO' -Item "Consumo Elevado de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de $ramTotalGB GB em uso no momento.";
+    Add-DiagItem -Severidade 'ATENCAO' -Item "Consumo Elevado de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de$ramTotalGB GB em uso no momento.";
 } else {
-    Add-DiagItem -Severidade 'OK' -Item "Consumo de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de $ramTotalGB GB em uso.";
+    Add-DiagItem -Severidade 'OK' -Item "Consumo de RAM ($ramUsoPct%)" -Detalhes "$ramUsadaGB GB de$ramTotalGB GB em uso.";
 }
 
 # 1.4 Carga de CPU e Uptime (Tempo sem reiniciar)
@@ -293,8 +286,8 @@ try {
     if ($cpuSamples.Count -gt 0) {
         $cpuCargaPct = [math]::Round(($cpuSamples | Measure-Object -Average).Average, 0);
     }
-    if ($osInfo -and $osInfo.LastBootUpTime) {
-        $uptimeDias = [math]::Round(((Get-Date) - $osInfo.LastBootUpTime).TotalDays, 1);
+    if ($osInfo -and$osInfo.LastBootUpTime) {
+        $uptimeDias = [math]::Round(((Get-Date) -$osInfo.LastBootUpTime).TotalDays, 1);
     }
 } catch {}
 
@@ -316,30 +309,58 @@ if ($uptimeDias -ge 7) {
 $topRam = @(Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 3);
 $topRamTexto = ($topRam | ForEach-Object { "$($_.ProcessName) ($([math]::Round($_.WorkingSet64 / 1MB, 0)) MB)" }) -join ', ';
 
-$topCpu = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne 'Idle' } | Sort-Object CPU -Descending | Select-Object -First 3);
+$topCpu = @(Get-Process -ErrorAction SilentlyContinue \vert{} Where-Object {$_.ProcessName -ne 'Idle' } | Sort-Object CPU -Descending | Select-Object -First 3);
 $topCpuTexto = ($topCpu | ForEach-Object { "$($_.ProcessName) ($([math]::Round($_.CPU, 0))s)" }) -join ', ';
 
 # 1.6 Calculo Previo de Arquivos Temporarios e Caches Acumulados
-$pastasDiag = @(
-    $env:TEMP,
+$pastasDiag = @($env:TEMP,
     (Join-Path $env:LOCALAPPDATA 'Temp'),
     (Join-Path $env:WINDIR 'Temp'),
-    (Join-Path $env:WINDIR 'SoftwareDistribution\Download'),
-    (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data\Default\Cache'),
-    (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data\Default\Cache'),
-    (Join-Path $env:APPDATA 'Microsoft\Teams\Cache'),
-    (Join-Path $env:LOCALAPPDATA 'Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\Cache')
-);
-$lixoEstimado = [long]0;
-foreach ($pd in $pastasDiag) { $lixoEstimado += Get-FolderSize -Caminho $pd; }
+    (Join-Path $env:WINDIR 'SoftwareDistribution\Download'), (Join-Path$env:LOCALAPPDATA 'Google\Chrome\User Data\Default\Cache'),
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data\Default\Cache'), (Join-Path$env:APPDATA 'Microsoft\Teams\Cache'),
+    (Join-Path $env:LOCALAPPDATA 'Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\Cache') );$lixoEstimado = [long]0;
+foreach ($pd in$pastasDiag) { $lixoEstimado += Get-FolderSize -Caminho$pd; }
 
 if ($lixoEstimado -ge 2GB) {
-    Add-DiagItem -Severidade 'CRITICO' -Item 'Acumulo Alto de Temporarios/Cache' -Detalhes "$(Format-ByteSize $lixoEstimado) de arquivos temporarios e caches acumulados.";
+    Add-DiagItem -Severidade 'CRITICO' -Item 'Acumulo Alto de Temporarios/Cache' -Detalhes "$(Format-ByteSize$lixoEstimado) de arquivos temporarios e caches acumulados.";
 } elseif ($lixoEstimado -ge 500MB) {
-    Add-DiagItem -Severidade 'ATENCAO' -Item 'Acumulo de Temporarios/Cache' -Detalhes "$(Format-ByteSize $lixoEstimado) detectados para limpeza.";
+    Add-DiagItem -Severidade 'ATENCAO' -Item 'Acumulo de Temporarios/Cache' -Detalhes "$(Format-ByteSize$lixoEstimado) detectados para limpeza.";
 } else {
-    Add-DiagItem -Severidade 'OK' -Item 'Arquivos Temporarios/Cache' -Detalhes "$(Format-ByteSize $lixoEstimado) acumulados.";
+    Add-DiagItem -Severidade 'OK' -Item 'Arquivos Temporarios/Cache' -Detalhes "$(Format-ByteSize$lixoEstimado) acumulados.";
 }
+
+# 1.7 Diagnostico Detalhado de Wi-Fi (Banda, Canal e Sinal)
+$wifiDiagInfo = 'Conexao Cabeada (Ethernet) ou sem Wi-Fi ativo';
+try {
+    $netshWlan = netsh wlan show interfaces 2>$null;
+    if ($netshWlan) {
+        $estadoWlan = ($netshWlan | Select-String '^\s*Estado\s*:|^\s*State\s*:').ToString();
+        if ($estadoWlan -match 'conectado|connected') {
+            $wSsid  = (($netshWlan | Select-String '^\s*SSID\s*:').ToString() -split ':', 2)[1].Trim();
+            $wRadio = (($netshWlan | Select-String 'Tipo de r|Radio type').ToString() -split ':', 2)[1].Trim();
+            $wCanal = (($netshWlan | Select-String '^\s*Canal\s*:|^\s*Channel\s*:').ToString() -split ':', 2)[1].Trim();
+            $wSinal = (($netshWlan | Select-String '^\s*Sinal\s*:|^\s*Signal\s*:').ToString() -split ':', 2)[1].Trim();
+            $wRx    = (($netshWlan | Select-String 'Taxa de recep|Receive rate').ToString() -split ':', 2)[1].Trim();
+            $wTx    = (($netshWlan | Select-String 'Taxa de transm|Transmit rate').ToString() -split ':', 2)[1].Trim();
+
+            $sinalNum = 0;
+            [int]::TryParse(($wSinal -replace '\%', ''), [ref]$sinalNum) | Out-Null;
+            $canalNum = 0;
+            [int]::TryParse($wCanal, [ref]$canalNum) | Out-Null;
+            $bandaLabel = if ($canalNum -ge 1 -and$canalNum -le 14) { '2.4 GHz' } elseif ($canalNum -ge 32) { '5 GHz / 6 GHz' } else {$wRadio };
+
+            $wifiDiagInfo = "Rede '$wSsid' \vert{} Banda:$bandaLabel (Canal $wCanal) \vert{} Sinal:$wSinal | Rx/Tx: $wRx/$wTx Mbps";
+
+            if ($sinalNum -gt 0 -and$sinalNum -lt 55) {
+                Add-DiagItem -Severidade 'CRITICO' -Item "Sinal Wi-Fi Fraco ($wSinal)" -Detalhes "$wifiDiagInfo. Distancia/barreiras reduzem a velocidade.";
+            } elseif ($canalNum -ge 1 -and$canalNum -le 14) {
+                Add-DiagItem -Severidade 'ATENCAO' -Item 'Wi-Fi em Frequencia 2.4 GHz' -Detalhes "$wifiDiagInfo. Se disponivel, preferir rede 5 GHz para maior velocidade.";
+            } else {
+                Add-DiagItem -Severidade 'OK' -Item "Conexao Wi-Fi ($bandaLabel)" -Detalhes $wifiDiagInfo;
+            }
+        }
+    }
+} catch {}
 
 # Exibe Quadro de Diagnostico Primario
 Write-Host '';
@@ -354,6 +375,7 @@ foreach ($d in $diagnosticoItens) {
 }
 Write-Host " [INFO   ] Maiores consumidores de RAM : $topRamTexto" -ForegroundColor Gray;
 Write-Host " [INFO   ] Processos com mais tempo CPU: $topCpuTexto" -ForegroundColor Gray;
+Write-Host " [INFO   ] Status Wi-Fi / Rede         : $wifiDiagInfo" -ForegroundColor Gray;
 Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray;
 
 # ============================================================
@@ -363,7 +385,7 @@ Write-Host '';
 Write-Host '>>> FASE 2: EXECUTANDO MANUTENCAO E OTIMIZACAO ADAPTATIVA...' -ForegroundColor Cyan;
 
 if (-not $isAdmin) {
-    Write-Host '[AVISO] Executando sem Administrador. Ajustes de sistema e servicos serao limitados.' -ForegroundColor Yellow;
+    Write-Host '[AVISO] Executando sem Administrador. Ajustes de sistema, servicos e DNS serao limitados.' -ForegroundColor Yellow;
 }
 
 $totalEspacoLiberado = [long]0;
@@ -412,6 +434,24 @@ try {
     if ($null -ne $uacVal) { $uacOriginal = [int]$uacVal; }
 } catch {}
 
+# Captura DNS original dos adaptadores fisicos para rollback
+$dnsOriginalLista = @();
+try {
+    $adsBackup = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object {
+        $_.Status -eq 'Up' -and
+        $_.Name -notmatch 'VPN|WireGuard|OpenVPN|TAP|TUN|Wintun|Forti|AnyConnect|GlobalProtect|Tailscale|ZeroTier|Hamachi|Radmin|vEthernet|Bluetooth' -and
+        $_.InterfaceDescription -notmatch 'VPN|WireGuard|OpenVPN|TAP-Windows|Wintun|Fortinet|Cisco|Virtual|Miniport'
+    });
+    foreach ($adb in $adsBackup) {
+        $dnsCfg = Get-DnsClientServerAddress -InterfaceIndex $adb.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue;
+        $dnsOriginalLista += [pscustomobject]@{
+            InterfaceIndex  = $adb.ifIndex;
+            Name            = $adb.Name;
+            ServerAddresses = if ($dnsCfg) { @($dnsCfg.ServerAddresses) } else { @() }
+        };
+    }
+} catch {}
+
 # Define lista de servicos conforme o diagnostico de hardware
 $servicosAlvo = @(
     'Fax', 'MapsBroker', 'RetailDemo', 'DiagTrack', 'dmwappushservice',
@@ -438,7 +478,8 @@ if (-not (Test-Path -LiteralPath $ArquivoEstado)) {
         DataCaptura       = (Get-Date).ToString('o');
         PlanoEnergiaGuid  = $planoOriginalGuid;
         EnableLUAOriginal = $uacOriginal;
-        Servicos          = $estadoServicos
+        Servicos          = $estadoServicos;
+        DnsOriginal       = $dnsOriginalLista
     };
     $baseline | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ArquivoEstado -Encoding UTF8;
 
@@ -456,6 +497,14 @@ if (-not (Test-Path -LiteralPath $ArquivoEstado)) {
             $linhasReversao += "Start-Service -Name '$($sv.Name)'";
         }
     }
+    foreach ($dnsItem in $dnsOriginalLista) {
+        if ($dnsItem.ServerAddresses.Count -gt 0) {
+            $joinedDns = ($dnsItem.ServerAddresses | ForEach-Object { "'$_'" }) -join ', ';
+            $linhasReversao += "Set-DnsClientServerAddress -InterfaceIndex $($dnsItem.InterfaceIndex) -ServerAddresses @($joinedDns)";
+        } else {
+            $linhasReversao += "Set-DnsClientServerAddress -InterfaceIndex $($dnsItem.InterfaceIndex) -ResetServerAddresses";
+        }
+    }
     $linhasReversao += "Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'EnableLUA' -Value $uacOriginal";
     $linhasReversao += "Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'ConsentPromptBehaviorAdmin' -Value 5";
     $linhasReversao += "Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'PromptOnSecureDesktop' -Value 1";
@@ -466,7 +515,7 @@ if (-not (Test-Path -LiteralPath $ArquivoEstado)) {
     $linhasReversao | Set-Content -LiteralPath $ScriptReversao -Encoding UTF8;
 }
 
-Add-RelatorioItem -Categoria 'Salvaguarda' -Modificacao 'Ponto de Restauracao e Script de Reversao' -Status $pontoCriado;
+Add-RelatorioItem -Categoria 'Salvaguarda' -Modificacao 'Ponto de Restauracao e Script de Reversao (com DNS)' -Status $pontoCriado;
 
 # ------------------------------------------------------------
 # ETAPA 2: DESATIVACAO DE UAC, ONEDRIVE E BLOATWARES
@@ -710,303 +759,4 @@ if ($isAdmin) {
 }
 
 # ------------------------------------------------------------
-# ETAPA 7: OTIMIZACAO DE DISCO (SSD TRIM / HDD) E SISTEMA DE ARQUIVOS
-# ------------------------------------------------------------
-Write-Host '[7/8] Otimizando sistema de arquivos NTFS e unidade de armazenamento...' -ForegroundColor Green;
-
-if ($isAdmin) {
-    try {
-        & fsutil.exe behavior set disablelastaccess 1 2>$null | Out-Null;
-        & fsutil.exe behavior set disable8dot3 1 2>$null | Out-Null;
-        Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao 'NTFS (DisableLastAccess=1 e Disable8dot3=1)' -Status 'Aplicado';
-    } catch {}
-
-    try {
-        $sysDriveLetter = ($env:SystemDrive -replace ':', '');
-        if ($isHddMecanico) {
-            Optimize-Volume -DriveLetter $sysDriveLetter -Defrag -ErrorAction SilentlyContinue;
-            Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao "Desfragmentacao na unidade $env:SystemDrive (HDD)" -Status 'Concluido';
-        } else {
-            Optimize-Volume -DriveLetter $sysDriveLetter -ReTrim -ErrorAction SilentlyContinue;
-            Add-RelatorioItem -Categoria 'Armazenamento' -Modificacao "Otimizacao TRIM na unidade $env:SystemDrive ($tipoDiscoPrincipal)" -Status 'Concluido';
-        }
-    } catch {}
-}
-
-# ------------------------------------------------------------
-# ETAPA 8: REDE (DNS / THROTTLING) E SINCRONIZACAO NTP.BR
-# ------------------------------------------------------------
-Write-Host '[8/8] Saneando cache de rede e sincronizando relogio com NTP.br...' -ForegroundColor Green;
-
-try {
-    Clear-DnsClientCache -ErrorAction SilentlyContinue;
-    Add-RelatorioItem -Categoria 'Rede & Horario' -Modificacao 'Cache de Resolucao DNS' -Status 'Limpo';
-} catch {}
-
-if ($isAdmin) {
-    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name 'NetworkThrottlingIndex' -Value 4294967295 -Type 'DWord' | Out-Null;
-    Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name 'SystemResponsiveness' -Value 10 -Type 'DWord' | Out-Null;
-    Add-RelatorioItem -Categoria 'Rede & Horario' -Modificacao 'NetworkThrottlingIndex Desativado (Fluxo livre de pacotes)' -Status 'Aplicado';
-
-    try {
-        $servidoresNtp = 'a.st1.ntp.br c.st1.ntp.br d.st1.ntp.br e.st1.ntp.br';
-        & w32tm.exe /config "/manualpeerlist:$servidoresNtp" /syncfromflags:manual /update 2>$null | Out-Null;
-        Set-Service -Name W32Time -StartupType Automatic -ErrorAction SilentlyContinue;
-        Start-Service -Name W32Time -ErrorAction SilentlyContinue;
-        & w32tm.exe /resync /force 2>$null | Out-Null;
-        Add-RelatorioItem -Categoria 'Rede & Horario' -Modificacao 'Sincronizacao de Horario Oficial (NTP.br)' -Status 'Sincronizado';
-    } catch {}
-}
-
-# ------------------------------------------------------------
-# GERACAO DO RELATORIO VISUAL EM HTML (COM LOGOMARCA LR TECNOLOGIA)
-# ------------------------------------------------------------
-$fim = Get-Date;
-$duracao = [math]::Round(($fim - $inicio).TotalSeconds, 1);
-$dataRelatorioFmt = Get-Date -Format 'dd/MM/yyyy HH:mm:ss';
-$arquivoHtml = Join-Path $PastaRelatorios "Robo-LR-Manutencao-$env:COMPUTERNAME-$(Get-Date -Format 'yyyyMMdd-HHmmss').html";
-$logoSrc = Get-LogoDataUri -Url $LogoUrlGitHub;
-
-$criticosCount = @($diagnosticoItens | Where-Object { $_.Severidade -eq 'CRITICO' }).Count;
-$atencaoCount  = @($diagnosticoItens | Where-Object { $_.Severidade -eq 'ATENCAO' }).Count;
-
-$linhasDiagHtml = foreach ($d in $diagnosticoItens) {
-    $badgeClass = switch ($d.Severidade) {
-        'CRITICO' { 'badge-crit' }
-        'ATENCAO' { 'badge-warn' }
-        default   { 'badge-ok' }
-    };
-    "<tr><td><span class='badge $badgeClass'>$(Get-HtmlEncoded $d.Severidade)</span></td><td><strong>$(Get-HtmlEncoded $d.Item)</strong></td><td>$(Get-HtmlEncoded $d.Detalhes)</td></tr>";
-}
-
-$linhasModHtml = foreach ($reg in $relatorioModificacoes) {
-    "<tr><td><span class='cat-pill'>$(Get-HtmlEncoded $reg.Categoria)</span></td><td>$(Get-HtmlEncoded $reg.Modificacao)</td><td><strong class='status-ok'>$(Get-HtmlEncoded $reg.Status)</strong></td></tr>";
-}
-
-$alertaHardwareHtml = '';
-if ($isHddMecanico -or $ramTotalGB -le 4.2) {
-    $alertaHardwareHtml = @"
-    <div class='alert-hardware'>
-        <strong>&#9888; RECOMENDA&Ccedil;&Atilde;O T&Eacute;CNICA DE HARDWARE:</strong>
-        Foi identificado um gargalo f&iacute;sico neste equipamento (<strong>$(Get-HtmlEncoded $tipoDiscoPrincipal)</strong> / <strong>$ramTotalGB GB RAM</strong>).
-        Mesmo com todas as otimiza&ccedil;&otilde;es de software aplicadas, recomenda-se o upgrade f&iacute;sico (SSD e/ou expans&atilde;o de mem&oacute;ria RAM) para desempenho definitivo.
-    </div>
-"@
-}
-
-$htmlContent = @"
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Laudo de Manuten&ccedil;&atilde;o - $(Get-HtmlEncoded $env:COMPUTERNAME)</title>
-<style>
-    :root {
-        --primary: #0f2942;
-        --accent: #0284c7;
-        --bg: #f1f5f9;
-        --card: #ffffff;
-        --text: #1e293b;
-        --muted: #64748b;
-        --border: #e2e8f0;
-        --ok-bg: #dcfce7; --ok-txt: #166534;
-        --warn-bg: #fef3c7; --warn-txt: #92400e;
-        --crit-bg: #fee2e2; --crit-txt: #991b1b;
-    }
-    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
-    body { background: var(--bg); color: var(--text); margin: 0; padding: 24px; }
-    .container { max-width: 1050px; margin: 0 auto; }
-    .header {
-        background: linear-gradient(135deg, var(--primary) 0%, #1e40af 100%);
-        color: #fff; padding: 22px 28px; border-radius: 12px;
-        display: flex; justify-content: space-between; align-items: center; gap: 20px;
-        box-shadow: 0 4px 14px rgba(15, 41, 66, 0.15);
-    }
-    .header-brand { display: flex; align-items: center; gap: 18px; }
-    .logo-box {
-        background: #ffffff; padding: 8px 12px; border-radius: 10px;
-        display: flex; align-items: center; justify-content: center;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.12);
-    }
-    .logo-box img { max-height: 48px; max-width: 160px; width: auto; height: auto; display: block; object-fit: contain; }
-    .header h1 { margin: 0 0 5px 0; font-size: 20px; letter-spacing: 0.3px; }
-    .header p { margin: 0; font-size: 13px; color: #cbd5e1; }
-    .btn-print {
-        background: rgba(255,255,255,0.15); color: #fff; border: 1px solid rgba(255,255,255,0.3);
-        padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
-        white-space: nowrap;
-    }
-    .btn-print:hover { background: rgba(255,255,255,0.25); }
-    .kpi-grid {
-        display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-        gap: 16px; margin: 20px 0;
-    }
-    .kpi-card {
-        background: var(--card); padding: 18px 20px; border-radius: 10px;
-        border: 1px solid var(--border); box-shadow: 0 2px 6px rgba(0,0,0,0.03);
-    }
-    .kpi-label { font-size: 12px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
-    .kpi-value { font-size: 22px; font-weight: 700; color: var(--primary); margin-top: 6px; }
-    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
-    .section {
-        background: var(--card); border-radius: 10px; padding: 22px 24px;
-        border: 1px solid var(--border); margin-bottom: 20px;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.03);
-    }
-    .section h2 {
-        margin: 0 0 14px 0; font-size: 16px; color: var(--primary);
-        border-bottom: 2px solid var(--bg); padding-bottom: 10px;
-    }
-    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-    th { text-align: left; padding: 10px 12px; background: #f8fafc; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--border); }
-    td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-    tr:last-child td { border-bottom: none; }
-    .badge { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; display: inline-block; }
-    .badge-ok { background: var(--ok-bg); color: var(--ok-txt); }
-    .badge-warn { background: var(--warn-bg); color: var(--warn-txt); }
-    .badge-crit { background: var(--crit-bg); color: var(--crit-txt); }
-    .cat-pill { background: #e0f2fe; color: #0369a1; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
-    .status-ok { color: #15803d; }
-    .proc-box {
-        background: #f8fafc; border: 1px solid var(--border); border-radius: 8px;
-        padding: 12px 16px; margin-top: 14px; font-size: 13px; line-height: 1.6;
-    }
-    .alert-hardware {
-        background: var(--crit-bg); border-left: 5px solid #dc2626; color: var(--crit-txt);
-        padding: 16px 20px; border-radius: 8px; margin-bottom: 20px; font-size: 14px; line-height: 1.5;
-    }
-    .footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 24px; }
-    @media print {
-        body { background: #fff; padding: 0; }
-        .btn-print { display: none; }
-        .section, .kpi-card { box-shadow: none; }
-    }
-</style>
-</head>
-<body>
-<div class="container">
-    <div class="header">
-        <div class="header-brand">
-            <div class="logo-box">
-                <img src="$logoSrc" alt="LR Tecnologia" onerror="this.parentElement.style.display='none'">
-            </div>
-            <div>
-                <h1>ROB&Ocirc; LR TECNOLOGIA &bull; LAUDO DE MANUTEN&Ccedil;&Atilde;O</h1>
-                <p>Equipamento: <strong>$(Get-HtmlEncoded $env:COMPUTERNAME)</strong> &bull; Usu&aacute;rio: <strong>$(Get-HtmlEncoded $env:USERNAME)</strong> &bull; Data: $dataRelatorioFmt</p>
-            </div>
-        </div>
-        <button class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button>
-    </div>
-
-    <div class="kpi-grid">
-        <div class="kpi-card">
-            <div class="kpi-label">Espa&ccedil;o Recuperado</div>
-            <div class="kpi-value">$(Format-ByteSize $totalEspacoLiberado)</div>
-            <div class="kpi-sub">Tempor&aacute;rios, Update &amp; Caches</div>
-        </div>
-        <div class="kpi-card">
-            <div class="kpi-label">Perfil de Hardware</div>
-            <div class="kpi-value">$tipoEquipamento</div>
-            <div class="kpi-sub">$(Get-HtmlEncoded $tipoDiscoPrincipal) &bull; $ramTotalGB GB RAM</div>
-        </div>
-        <div class="kpi-card">
-            <div class="kpi-label">Diagn&oacute;stico Inicial</div>
-            <div class="kpi-value">$criticosCount Cr&iacute;tico(s) / $atencaoCount Aten&ccedil;&atilde;o</div>
-            <div class="kpi-sub">Uptime registrado: ${uptimeDias} dia(s)</div>
-        </div>
-        <div class="kpi-card">
-            <div class="kpi-label">Otimiza&ccedil;&otilde;es Aplicadas</div>
-            <div class="kpi-value">$($relatorioModificacoes.Count) A&ccedil;&otilde;es</div>
-            <div class="kpi-sub">Conclu&iacute;do em ${duracao}s</div>
-        </div>
-    </div>
-
-    $alertaHardwareHtml
-
-    <div class="section">
-        <h2>1. Diagn&oacute;stico Prim&aacute;rio de Performance (Antes da Manuten&ccedil;&atilde;o)</h2>
-        <table>
-            <thead>
-                <tr><th style="width:110px;">Status</th><th style="width:260px;">Componente / Indicador</th><th>An&aacute;lise T&eacute;cnica</th></tr>
-            </thead>
-            <tbody>
-                $($linhasDiagHtml -join "`n")
-            </tbody>
-        </table>
-        <div class="proc-box">
-            <strong>Maiores consumidores de Mem&oacute;ria RAM:</strong> $(Get-HtmlEncoded $topRamTexto)<br>
-            <strong>Processos com maior tempo de CPU:</strong> $(Get-HtmlEncoded $topCpuTexto)
-        </div>
-    </div>
-
-    <div class="section">
-        <h2>2. Modifica&ccedil;&otilde;es e Otimiza&ccedil;&otilde;es Executadas</h2>
-        <table>
-            <thead>
-                <tr><th style="width:160px;">Categoria</th><th>A&ccedil;&atilde;o Executada</th><th style="width:190px;">Resultado</th></tr>
-            </thead>
-            <tbody>
-                $($linhasModHtml -join "`n")
-            </tbody>
-        </table>
-    </div>
-
-    <div class="footer">
-        Rob&ocirc; LR Tecnologia v$Versao &bull; Diagn&oacute;stico &amp; Manuten&ccedil;&atilde;o Inteligente<br>
-        Log t&eacute;cnico: $(Get-HtmlEncoded $ArquivoLog) &bull; Revers&atilde;o: $(Get-HtmlEncoded $ScriptReversao)
-    </div>
-</div>
-</body>
-</html>
-"@
-
-try {
-    Set-Content -LiteralPath $arquivoHtml -Value $htmlContent -Encoding UTF8 -ErrorAction Stop;
-    Write-Log "Relatorio HTML gerado: $arquivoHtml";
-} catch {
-    Write-Log "Falha ao salvar relatorio HTML: $($_.Exception.Message)";
-}
-
-# ------------------------------------------------------------
-# RELATORIO FINAL NO CONSOLE
-# ------------------------------------------------------------
-Write-Host '';
-Write-Host '================================================================================' -ForegroundColor Green;
-Write-Host "          RELATORIO DE MODIFICACOES - ROBO LR TECNOLOGIA v$Versao" -ForegroundColor Green;
-Write-Host '================================================================================' -ForegroundColor Green;
-Write-Host "Equipamento: $env:COMPUTERNAME | Hardware: $tipoEquipamento / $tipoDiscoPrincipal / $ramTotalGB GB RAM | Tempo: ${duracao}s" -ForegroundColor White;
-Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray;
-
-foreach ($reg in $relatorioModificacoes) {
-    $catPad = $reg.Categoria.PadRight(15);
-    $modPad = $reg.Modificacao;
-    if ($modPad.Length -gt 46) { $modPad = $modPad.Substring(0, 43) + '...'; }
-    $modPad = $modPad.PadRight(47);
-    Write-Host (" [{0}] {1} -> {2}" -f $catPad, $modPad, $reg.Status) -ForegroundColor White;
-}
-
-Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray;
-Write-Host " ESPACO TOTAL RECUPERADO : $(Format-ByteSize $totalEspacoLiberado)" -ForegroundColor Cyan;
-Write-Host " RELATORIO VISUAL HTML   : $arquivoHtml" -ForegroundColor Cyan;
-Write-Host " LOG COMPLETO            : $ArquivoLog" -ForegroundColor Gray;
-Write-Host " SCRIPT DE REVERSAO      : $ScriptReversao" -ForegroundColor Gray;
-Write-Host '================================================================================' -ForegroundColor Green;
-
-if ($isHddMecanico -or $ramTotalGB -le 4.2) {
-    Write-Host 'ALERTA DE HARDWARE: Gargalo fisico detectado no diagnostico (HDD Mecanico ou RAM <= 4GB).' -ForegroundColor Red;
-    Write-Host 'Recomende ao cliente o upgrade fisico para ganho definitivo de velocidade.' -ForegroundColor Red;
-}
-Write-Host 'Recomendacao: Reinicie o computador para consolidar UAC, kernel e servicos.' -ForegroundColor Yellow;
-
-Write-Log "Manutencao v$Versao concluida em ${duracao}s. Espaco total recuperado: $(Format-ByteSize $totalEspacoLiberado).";
-
-if (-not $NaoAbrirRelatorio -and (Test-Path -LiteralPath $arquivoHtml)) {
-    try { Start-Process -FilePath $arquivoHtml; } catch {}
-}
-
-if (-not $SemPausaFinal) {
-    Write-Host '';
-    Write-Host 'Pressione qualquer tecla para encerrar...' -ForegroundColor DarkGray;
-    try { [void][Console]::ReadKey($true); } catch {}
-}
+# ETAPA
