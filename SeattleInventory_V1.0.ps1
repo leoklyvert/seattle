@@ -1,7 +1,7 @@
 # ============================================================
 # ROBO LR TECNOLOGIA
 # Modulo: Inventario Completo & Auditoria de Ativos
-# Versao 2.0.2 (Identidade Visual Robô LR Tecnologia)
+# Versao 2.0.3 (Identidade Visual Robo LR Tecnologia)
 # ============================================================
 
 [CmdletBinding()]
@@ -12,7 +12,7 @@ param(
 
 $ErrorActionPreference = 'Continue';
 $ProgressPreference = 'SilentlyContinue';
-$Versao = '2.0.2';
+$Versao = '2.0.3';
 $LogoUrlFallback = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png';
 
 $PastaBase       = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Inventario';
@@ -37,10 +37,9 @@ function Get-LogoUri {
     }
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;
-        $wc = New-Object System.Net.WebClient;
-        $bytes = $wc.DownloadData($LogoUrlFallback);
-        if ($bytes -and $bytes.Length -gt 0) {
-            return "data:image/png;base64,$([Convert]::ToBase64String($bytes))";
+        $resp = Invoke-WebRequest -Uri $LogoUrlFallback -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop;
+        if ($resp.Content -and $resp.Content.Length -gt 0) {
+            return "data:image/png;base64,$([Convert]::ToBase64String($resp.Content))";
         }
     } catch {}
     return $LogoUrlFallback;
@@ -71,8 +70,24 @@ $serial     = if ($bios.SerialNumber) { $bios.SerialNumber } else { 'N/D' };
 $placaMae   = "$($bb.Manufacturer) $($bb.Product)".Trim();
 $biosVer    = "$($bios.SMBIOSBIOSVersion)".Trim();
 
-$cpuNome    = if ($cpus.Count -gt 0) { $cpus[0].Name.Trim() } else { 'N/D' };
-$cpuCores   = if ($cpus.Count -gt 0) { "$($cpus[0].NumberOfCores) Nucleos / $($cpus[0].NumberOfLogicalProcessors) Threads" } else { 'N/D' };
+# Tempo ligado (Uptime)
+$uptimeTexto = 'N/D';
+if ($os.LastBootUpTime) {
+    $span = (Get-Date) - $os.LastBootUpTime;
+    $uptimeTexto = "$($span.Days)d $($span.Hours)h $($span.Minutes)m";
+}
+
+# Processadores (suporte a 1 ou mais processadores fisicos)
+if ($cpus.Count -gt 0) {
+    $totalCores   = ($cpus | Measure-Object -Property NumberOfCores -Sum).Sum;
+    $totalThreads = ($cpus | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum;
+    $cpuPrefix    = if ($cpus.Count -gt 1) { "$($cpus.Count)x " } else { "" };
+    $cpuNome      = "$cpuPrefix$($cpus[0].Name.Trim())";
+    $cpuCores     = "$totalCores Nucleos / $totalThreads Threads";
+} else {
+    $cpuNome  = 'N/D';
+    $cpuCores = 'N/D';
+}
 
 $ramTotalGB = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1);
 $pentesRamHtml = foreach ($m in $mems) {
@@ -98,32 +113,34 @@ $gpuNome = ($gpus | ForEach-Object { $_.Name }) -join ' | ';
 $redeHtml = foreach ($n in $nets) {
     $ip  = ($n.IPv4Address.IPAddress) -join ', ';
     $gw  = ($n.IPv4DefaultGateway.NextHop) -join ', ';
-    $mac = $n.NetAdapter.MacAddress;
+    $mac = if ($n.NetAdapter) { $n.NetAdapter.MacAddress } else { 'N/D' };
     "<tr><td><strong>$(Get-HtmlEnc $n.InterfaceAlias)</strong></td><td>$(Get-HtmlEnc $ip)</td><td>$(Get-HtmlEnc $gw)</td><td>$(Get-HtmlEnc $mac)</td></tr>";
 }
 
-# Softwares Instalados (Registro 64 e 32 bits)
+# Softwares Instalados (Registro 64 bits, 32 bits e Usuario Atual)
 $regPaths = @(
     'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
 );
 $softwares = @(Get-ItemProperty $regPaths -ErrorAction SilentlyContinue |
     Where-Object { $_.DisplayName -and -not $_.SystemComponent } |
     Select-Object DisplayName, DisplayVersion, Publisher |
-    Sort-Object DisplayName -Unique);
+    Sort-Object DisplayName, DisplayVersion -Unique);
 
 $softHtml = foreach ($s in $softwares) {
     "<tr><td><strong>$(Get-HtmlEnc $s.DisplayName)</strong></td><td>$(Get-HtmlEnc $s.DisplayVersion)</td><td>$(Get-HtmlEnc $s.Publisher)</td></tr>";
 }
 
-# Montagem HTML
+# Montagem HTML (blindada contra problemas de acentuacao)
 $dataFmt = Get-Date -Format 'dd/MM/yyyy HH:mm:ss';
+$compEnc = Get-HtmlEnc $env:COMPUTERNAME;
 $arquivoHtml = Join-Path $PastaRelatorios "Robo-LR-Inventario-$env:COMPUTERNAME-$(Get-Date -Format 'yyyyMMdd-HHmmss').html";
 
 $kpiHtml = @"
     <div class="kpi-card">
         <div class="kpi-label">Equipamento / Serial</div>
-        <div class="kpi-value">$(Get-HtmlEnc $env:COMPUTERNAME)</div>
+        <div class="kpi-value">$compEnc</div>
         <div class="kpi-sub">S/N: $(Get-HtmlEnc $serial)</div>
     </div>
     <div class="kpi-card">
@@ -152,6 +169,7 @@ $corpoHtml = @"
                 <tr><td><strong>N&uacute;mero de S&eacute;rie (Service Tag)</strong></td><td>$(Get-HtmlEnc $serial)</td></tr>
                 <tr><td><strong>Placa-M&atilde;e / BIOS</strong></td><td>$(Get-HtmlEnc "$placaMae (BIOS: $biosVer)")</td></tr>
                 <tr><td><strong>Dom&iacute;nio / Grupo de Trabalho</strong></td><td>$(Get-HtmlEnc $cs.Domain) &bull; Usu&aacute;rio logado: $(Get-HtmlEnc $env:USERNAME)</td></tr>
+                <tr><td><strong>Tempo Ligado (Uptime)</strong></td><td>$(Get-HtmlEnc $uptimeTexto)</td></tr>
                 <tr><td><strong>Placa de V&iacute;deo (GPU)</strong></td><td>$(Get-HtmlEnc $gpuNome)</td></tr>
             </tbody>
         </table>
@@ -196,16 +214,20 @@ $corpoHtml = @"
 "@;
 
 if (Get-Command Get-RoboHtmlShell -ErrorAction SilentlyContinue) {
+    $tituloRel    = "ROBO LR TECNOLOGIA - FICHA TECNICA E INVENTARIO";
+    $subtituloRel = "Ativo: <strong>$compEnc</strong> &bull; Coletado em: $dataFmt";
+    $rodapeRel    = "Rob&ocirc; LR Tecnologia &bull; M&oacute;dulo de Invent&aacute;rio v$Versao";
+
     $htmlFinal = Get-RoboHtmlShell `
-        -TituloRelatorio "ROBÔ LR TECNOLOGIA • FICHA TÉCNICA E INVENTÁRIO" `
-        -SubtituloRelatorio "Ativo: <strong>$(Get-HtmlEnc $env:COMPUTERNAME)</strong> &bull; Coletado em: $dataFmt" `
+        -TituloRelatorio $tituloRel `
+        -SubtituloRelatorio $subtituloRel `
         -KpiHtml $kpiHtml `
         -CorpoHtml $corpoHtml `
-        -RodapeExtra "Rob&ocirc; LR Tecnologia &bull; M&oacute;dulo de Invent&aacute;rio v$Versao";
+        -RodapeExtra $rodapeRel;
 } else {
     $logoSrc = Get-LogoUri;
     $htmlFinal = @"
-<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Invent&aacute;rio - $(Get-HtmlEnc $env:COMPUTERNAME)</title>
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Invent&aacute;rio - $compEnc</title>
 <style>
 body{font-family:'Segoe UI',sans-serif;background:#f1f5f9;color:#1e293b;margin:0;padding:24px}
 .container{max-width:1080px;margin:0 auto}
@@ -228,7 +250,7 @@ td{padding:10px;border-bottom:1px solid #e2e8f0}
 @media print{.btn-print{display:none}}
 </style></head><body><div class="container">
 <div class="header"><div class="header-brand"><div class="logo-box"><img src="$logoSrc" alt="LR Tecnologia"></div>
-<div><h1>ROB&Ocirc; LR TECNOLOGIA &bull; FICHA T&Eacute;CNICA E INVENT&Aacute;RIO</h1><p>Ativo: <strong>$(Get-HtmlEnc $env:COMPUTERNAME)</strong> &bull; Coletado em: $dataFmt</p></div></div>
+<div><h1>ROB&Ocirc; LR TECNOLOGIA &bull; FICHA T&Eacute;CNICA E INVENT&Aacute;RIO</h1><p>Ativo: <strong>$compEnc</strong> &bull; Coletado em: $dataFmt</p></div></div>
 <button class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button></div>
 <div class="kpi-grid">$kpiHtml</div>$corpoHtml
 <div class="footer">Rob&ocirc; LR Tecnologia &bull; M&oacute;dulo de Invent&aacute;rio v$Versao</div>
