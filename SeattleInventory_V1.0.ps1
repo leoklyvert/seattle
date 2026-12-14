@@ -1,4 +1,3 @@
-$codigo = @'
 # ============================================================
 # ROBO LR TECNOLOGIA
 # Modulo: Diagnostico de Bancada, SMART & Auditoria de Ativos
@@ -1066,8 +1065,6 @@ if (-not $SemPausaFinal) {
     Write-Host 'Pressione qualquer tecla para voltar...' -ForegroundColor DarkGray
     try { [void][Console]::ReadKey($true) } catch {}
 }
-'@
-
 $destino = "$env:USERPROFILE\Desktop\Inventario-Bancada.ps1"
 Set-Content -LiteralPath $destino -Value $codigo -Encoding UTF8
 Write-Host "Arquivo salvo limpo em: $destino" -ForegroundColor Green
