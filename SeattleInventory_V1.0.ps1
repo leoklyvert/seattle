@@ -1,7 +1,7 @@
 # ============================================================
 # ROBO LR TECNOLOGIA
 # Modulo: Diagnostico de Bancada, SMART & Auditoria de Ativos
-# Versao 2.4.0 (SMART Bruto WMI + Logs de Bad Block + CIM/WMI)
+# Versao 2.5.1 (SMART Bruto + Rede Down/Up/Perda + Deteccao VPN)
 # ============================================================
 
 [CmdletBinding()]
@@ -13,7 +13,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
-$Versao = '2.4.0'
+$Versao = '2.5.1'
 $LogoUrlFallback = 'https://raw.githubusercontent.com/leoklyvert/seattle/main/Logomarca/Nova%20Logomarca.png'
 
 $PastaBase = Join-Path $env:ProgramData 'LR Tecnologia\Robo\Inventario'
@@ -249,7 +249,6 @@ $disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue)
 $vols  = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' })
 $temCmdStorageRel = [bool](Get-Command Get-StorageReliabilityCounter -ErrorAction SilentlyContinue)
 
-# Decodificacao dos registros SMART brutos (MSStorageDriver_ATAPISmartData)
 $smartBrutoPorInstancia = @{}
 try {
     $rawSmartList = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_ATAPISmartData -ErrorAction SilentlyContinue)
@@ -261,7 +260,6 @@ try {
             for ($offset = 2; $offset -le 350; $offset += 12) {
                 $attrId = [int]$vs[$offset]
                 if ($attrId -eq 0) { continue }
-                # Valor bruto (6 bytes little-endian a partir de offset + 5)
                 [uint64]$rawVal = [uint64]$vs[$offset + 5] +
                                   ([uint64]$vs[$offset + 6] * 256) +
                                   ([uint64]$vs[$offset + 7] * 65536) +
@@ -279,7 +277,6 @@ try {
     }
 } catch {}
 
-# Mapeamento de status de falha prevista por InstanceName
 $predictPorInstancia = @{}
 try {
     $predList = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue)
@@ -288,10 +285,8 @@ try {
     }
 } catch {}
 
-# Mapeamento Win32_DiskDrive (Index -> PNPDeviceID e Serial)
 $win32Drives = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue)
 
-# Verificacao de erros reais de Bad Block / I/O no log do Kernel (ultimos 30 dias)
 $dataLimiteLogs = (Get-Date).AddDays(-30)
 $errosBadBlockPorDisco = @{}
 try {
@@ -314,7 +309,6 @@ $discosHtml = for ($i = 0; $i -lt $disks.Count; $i++) {
     $tam = [math]::Round($d.Size / 1GB, 0)
     $rel = if ($temCmdStorageRel) { $d | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue } else { $null }
 
-    # Vincula o Win32_DiskDrive correspondente para achar a InstanceName exata do WMI SMART
     $w32Match = $null
     for ($w = 0; $w -lt $win32Drives.Count; $w++) {
         if ([string]$win32Drives[$w].Index -eq [string]$d.DeviceId) {
@@ -340,13 +334,12 @@ $discosHtml = for ($i = 0; $i -lt $disks.Count; $i++) {
         }
     }
 
-    # Extrai atributos SMART criticos (05, C5, C6, C7, 09, C2)
-    $setoresRealocados = 0   # ID 05
-    $setoresPendentes  = 0   # ID C5 (197)
-    $setoresIncorrig   = 0   # ID C6 (198)
-    $errosCrcCabo      = 0   # ID C7 (199)
-    $horasSmartBruto   = 0   # ID 09 (9)
-    $tempSmartBruto    = 0   # ID C2 (194) ou BE (190)
+    $setoresRealocados = 0
+    $setoresPendentes  = 0
+    $setoresIncorrig   = 0
+    $errosCrcCabo      = 0
+    $horasSmartBruto   = 0
+    $tempSmartBruto    = 0
 
     if ($attrsDisco) {
         if ($attrsDisco.ContainsKey(5))   { $setoresRealocados = [int]$attrsDisco[5].Raw }
@@ -366,7 +359,6 @@ $discosHtml = for ($i = 0; $i -lt $disks.Count; $i++) {
         $errosKernelDisco = $errosBadBlockPorDisco[[string]$d.DeviceId]
     }
 
-    # Horas de uso (prioriza StorageReliability, senao usa atributo 09 do SMART)
     $horasFinal = if ($rel -and $null -ne $rel.PowerOnHours -and $rel.PowerOnHours -gt 0) {
         [int]$rel.PowerOnHours
     } elseif ($horasSmartBruto -gt 0) {
@@ -376,7 +368,6 @@ $discosHtml = for ($i = 0; $i -lt $disks.Count; $i++) {
     }
     $horasTexto = if ($horasFinal -gt 0) { "$horasFinal h" } else { 'N/D' }
 
-    # Temperatura (prioriza StorageReliability, senao usa atributo C2/BE do SMART)
     $tempFinal = if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) {
         [int]$rel.Temperature
     } elseif ($tempSmartBruto -gt 0) {
@@ -398,7 +389,6 @@ $discosHtml = for ($i = 0; $i -lt $disks.Count; $i++) {
             -CorrecaoSugerida "Verificar fluxo de ar sobre a unidade de armazenamento."
     }
 
-    # Vida util (Somente valida % para SSDs internos com telemetria real; nunca assume 100% em HDD ou USB cego)
     $vidaRestanteTexto = 'N/D'
     $vidaRestantePct   = $null
     $ehUsb = ($d.BusType -eq 'USB')
@@ -413,7 +403,6 @@ $discosHtml = for ($i = 0; $i -lt $disks.Count; $i++) {
     $totalSetoresRuins = $setoresRealocados + $setoresPendentes + $setoresIncorrig
     $totalErros = $errosLeitura + $errosEscrita + $totalSetoresRuins + $errosKernelDisco
 
-    # Detalhes tecnicos dos erros encontrados
     $detalhesSmartLista = @()
     if ($setoresPendentes -gt 0)  { $detalhesSmartLista += "Pendentes (C5): $setoresPendentes" }
     if ($setoresRealocados -gt 0) { $detalhesSmartLista += "Realocados (05): $setoresRealocados" }
@@ -428,7 +417,6 @@ $discosHtml = for ($i = 0; $i -lt $disks.Count; $i++) {
         ""
     }
 
-    # Classificacao rigorosa (estilo CrystalDiskInfo: Crítico / Alerta / Saudável)
     if ($falhaPrevistaDisco -or $d.HealthStatus -ne 'Healthy' -or $setoresPendentes -gt 0 -or $setoresIncorrig -gt 0 -or $setoresRealocados -ge 10 -or $errosKernelDisco -ge 3 -or ($null -ne $vidaRestantePct -and $vidaRestantePct -le 10)) {
         $statusCdi = "<span class='badge badge-crit'>Cr&iacute;tico / Risco</span>"
         Add-Achado -Categoria 'Armazenamento' -Severidade 'Critico' -Penalidade 30 `
@@ -633,9 +621,9 @@ $textoUpdate = if ($ultimoKb -and $ultimoKb.InstalledOn) {
 }
 
 # ============================================================
-# 5. Rede e 3 Provedores no Brasil
+# 5. Teste Completo de Rede: Wi-Fi, VPN, Ping/Jitter/Perda, Download e Upload
 # ============================================================
-Write-Host '[5/6] Analisando Wi-Fi e testando 3 provedores de internet no Brasil...' -ForegroundColor Yellow
+Write-Host '[5/6] Executando teste completo de rede (Latencia, Perda de Pacotes, Download e Upload)...' -ForegroundColor Yellow
 
 $wifiDetectado = $false
 $wifiSsid      = ''
@@ -680,15 +668,15 @@ if ($adaptadores.Count -eq 0) {
     $adaptadores = @(Get-NetAdapter -ErrorAction SilentlyContinue)
 }
 
+$vpnAtiva = $false
+$vpnNomes = @()
 $gatewayPrincipal = $null
+
 $redeHtml = for ($i = 0; $i -lt $adaptadores.Count; $i++) {
     $ad    = $adaptadores[$i]
     $ipCfg = Get-NetIPConfiguration -InterfaceIndex $ad.ifIndex -ErrorAction SilentlyContinue
     $ip    = if ($ipCfg.IPv4Address) { ($ipCfg.IPv4Address.IPAddress) -join ', ' } else { 'Sem IPv4' }
     $gw    = if ($ipCfg.IPv4DefaultGateway) { ($ipCfg.IPv4DefaultGateway.NextHop) -join ', ' } else { '-' }
-    if (-not $gatewayPrincipal -and $ipCfg.IPv4DefaultGateway) {
-        $gatewayPrincipal = $ipCfg.IPv4DefaultGateway[0].NextHop
-    }
     $dns   = if ($ipCfg.DNSServer) {
         ($ipCfg.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | Select-Object -ExpandProperty ServerAddresses) -join ', '
     } else { '-' }
@@ -698,7 +686,19 @@ $redeHtml = for ($i = 0; $i -lt $adaptadores.Count; $i++) {
     $link  = if ($ad.LinkSpeed) { $ad.LinkSpeed } else { 'N/D' }
     $desc  = if ($ad.InterfaceDescription) { $ad.InterfaceDescription } else { '' }
 
-    if ($ad.Status -eq 'Up' -and $ad.Name -notmatch 'Wi-Fi|Wireless|Bluetooth|Virtual|vEthernet' -and $link -match '^100 Mbps') {
+    $ehAdapterVpn = ($ad.Name -match 'VPN|WireGuard|OpenVPN|TAP|TUN|Wintun|Forti|AnyConnect|GlobalProtect|Tailscale|ZeroTier|Hamachi|Radmin' -or
+                     $desc -match 'VPN|WireGuard|OpenVPN|TAP-Windows|Wintun|Fortinet|Cisco AnyConnect|PANGP|Tailscale|ZeroTier|Virtual|Miniport')
+
+    if ($ad.Status -eq 'Up' -and $ehAdapterVpn) {
+        $vpnAtiva = $true
+        $vpnNomes += $ad.Name
+    }
+
+    if (-not $gatewayPrincipal -and $ipCfg.IPv4DefaultGateway -and -not $ehAdapterVpn) {
+        $gatewayPrincipal = $ipCfg.IPv4DefaultGateway[0].NextHop
+    }
+
+    if ($ad.Status -eq 'Up' -and -not $ehAdapterVpn -and $ad.Name -notmatch 'Wi-Fi|Wireless|Bluetooth|Virtual|vEthernet' -and $link -match '^100 Mbps') {
         Add-Achado -Categoria 'Rede / Cabo' -Severidade 'Otimizacao' -Penalidade 4 `
             -Titulo "Placa de rede cabeada limitada a 100 Mbps ($($ad.Name))" `
             -CausaRaiz "Cabo de rede Cat5 antigo, crimpagem com mau contato em um dos pares ou porta de switch FastEthernet." `
@@ -714,8 +714,9 @@ $redeHtml = for ($i = 0; $i -lt $adaptadores.Count; $i++) {
             "</div>"
     }
 
+    $tagVpn = if ($ehAdapterVpn) { " <span class='badge badge-warn'>VPN / Virtual</span>" } else { "" }
     $stBadge = if ($ad.Status -eq 'Up') {
-        "<span class='badge badge-ok'>Conectado ($link)</span>"
+        "<span class='badge badge-ok'>Conectado ($link)</span>$tagVpn"
     } else {
         "<span class='badge badge-crit'>$(Get-HtmlEnc $ad.Status)</span>"
     }
@@ -727,6 +728,7 @@ if (-not $redeHtml) {
     $redeHtml = @("<tr><td colspan='4'>Nenhuma interface de rede identificada.</td></tr>")
 }
 
+# Teste de Latencia, Jitter e Perda de Pacotes (10 pacotes por destino)
 $alvosBrasil = @()
 if ($gatewayPrincipal) {
     $alvosBrasil += [PSCustomObject]@{ Provedor = 'Rede Local (Roteador / Gateway)'; Host = $gatewayPrincipal; Tipo = 'LAN / Wi-Fi Local' }
@@ -735,45 +737,73 @@ $alvosBrasil += [PSCustomObject]@{ Provedor = '1. NIC.br / Registro.br (Backbone
 $alvosBrasil += [PSCustomObject]@{ Provedor = '2. Cloudflare Brasil (POP Sao Paulo)'; Host = '1.1.1.1'; Tipo = 'CDN / DNS Anycast BR' }
 $alvosBrasil += [PSCustomObject]@{ Provedor = '3. Google Brasil / Embratel'; Host = 'google.com.br'; Tipo = 'Transito Internacional / BR' }
 
+$qtdPacotesTeste = 10
 $provedoresFalhos = 0
+$perdaMaximaExterna = 0
+$jitterMaximoExterno = 0
+$latenciaMediaExterna = 0
+
+$limitePingOk  = if ($vpnAtiva) { 120 } else { 65 }
+$limiteJitter  = if ($vpnAtiva) { 75 }  else { 45 }
+
 $pingHtml = for ($i = 0; $i -lt $alvosBrasil.Count; $i++) {
     $alvo  = $alvosBrasil[$i]
-    $pings = @(Test-Connection -ComputerName $alvo.Host -Count 3 -ErrorAction SilentlyContinue)
+    $pings = @(Test-Connection -ComputerName $alvo.Host -Count $qtdPacotesTeste -ErrorAction SilentlyContinue)
     if ($pings.Count -gt 0) {
-        $tempos  = @()
+        $tempos = @()
         for ($k = 0; $k -lt $pings.Count; $k++) {
             $tempos += [double]$pings[$k].ResponseTime
         }
-        $mediaMs = [math]::Round(($tempos | Measure-Object -Average).Average, 0)
-        $minMs   = ($tempos | Measure-Object -Minimum).Minimum
-        $maxMs   = ($tempos | Measure-Object -Maximum).Maximum
-        $jitter  = [math]::Round($maxMs - $minMs, 0)
-        $perda   = [math]::Round(((3 - $pings.Count) / 3) * 100, 0)
+        $mediaMs = [math]::Round(($tempos | Measure-Object -Average).Average, 1)
+        $minMs   = [math]::Round(($tempos | Measure-Object -Minimum).Minimum, 1)
+        $maxMs   = [math]::Round(($tempos | Measure-Object -Maximum).Maximum, 1)
+        $jitter  = [math]::Round($maxMs - $minMs, 1)
+        $recebidos = $pings.Count
+        $perdidos  = $qtdPacotesTeste - $recebidos
+        $perdaPct  = [math]::Round(($perdidos / $qtdPacotesTeste) * 100, 0)
 
-        $badgePing = if ($mediaMs -le 65 -and $perda -eq 0) {
-            "<span class='badge badge-ok'>Excelente (${mediaMs} ms)</span>"
-        } elseif ($mediaMs -le 150 -and $perda -eq 0) {
-            "<span class='badge badge-warn'>Est&aacute;vel / Moderado (${mediaMs} ms)</span>"
-        } else {
-            "<span class='badge badge-crit'>Inst&aacute;vel (${mediaMs} ms / Perda ${perda}%)</span>"
+        if ($alvo.Tipo -ne 'LAN / Wi-Fi Local') {
+            if ($perdaPct -gt $perdaMaximaExterna) { $perdaMaximaExterna = $perdaPct }
+            if ($jitter -gt $jitterMaximoExterno)  { $jitterMaximoExterno = $jitter }
+            if ($alvo.Host -eq '1.1.1.1')          { $latenciaMediaExterna = $mediaMs }
         }
-        "<tr><td><strong>$(Get-HtmlEnc $alvo.Provedor)</strong><br><small style='color:#64748b;'>$(Get-HtmlEnc $alvo.Tipo)</small></td><td>$(Get-HtmlEnc $alvo.Host)</td><td>${mediaMs} ms <small style='color:#64748b;'>(Jitter: ${jitter} ms / Perda: ${perda}%)</small></td><td>$badgePing</td></tr>"
+
+        $badgePing = if ($mediaMs -le $limitePingOk -and $perdaPct -eq 0 -and $jitter -le $limiteJitter) {
+            "<span class='badge badge-ok'>Excelente (${mediaMs} ms)</span>"
+        } elseif ($mediaMs -le 220 -and $perdaPct -le 10) {
+            "<span class='badge badge-warn'>Moderado / Tunel (${mediaMs} ms)</span>"
+        } else {
+            "<span class='badge badge-crit'>Inst&aacute;vel / Perda (${mediaMs} ms)</span>"
+        }
+        "<tr><td><strong>$(Get-HtmlEnc $alvo.Provedor)</strong><br><small style='color:#64748b;'>$(Get-HtmlEnc $alvo.Tipo)</small></td><td>$(Get-HtmlEnc $alvo.Host)</td><td>M&eacute;dia: <strong>${mediaMs} ms</strong> <small style='color:#64748b;'>(Min: ${minMs} / Max: ${maxMs} ms &bull; Jitter: ${jitter} ms)</small></td><td><strong>${perdaPct}%</strong> <small style='color:#64748b;'>($recebidos/$qtdPacotesTeste pkts)</small></td><td>$badgePing</td></tr>"
     } else {
-        if ($alvo.Tipo -ne 'LAN / Wi-Fi Local') { $provedoresFalhos++ }
-        "<tr><td><strong>$(Get-HtmlEnc $alvo.Provedor)</strong><br><small style='color:#64748b;'>$(Get-HtmlEnc $alvo.Tipo)</small></td><td>$(Get-HtmlEnc $alvo.Host)</td><td>-</td><td><span class='badge badge-crit'>Sem Resposta / Bloqueado</span></td></tr>"
+        if ($alvo.Tipo -ne 'LAN / Wi-Fi Local') {
+            $provedoresFalhos++
+            $perdaMaximaExterna = 100
+        }
+        "<tr><td><strong>$(Get-HtmlEnc $alvo.Provedor)</strong><br><small style='color:#64748b;'>$(Get-HtmlEnc $alvo.Tipo)</small></td><td>$(Get-HtmlEnc $alvo.Host)</td><td>-</td><td><strong>100%</strong> <small style='color:#64748b;'>(0/$qtdPacotesTeste pkts)</small></td><td><span class='badge badge-crit'>Sem Resposta / Bloqueado</span></td></tr>"
     }
 }
 
 if ($provedoresFalhos -ge 2) {
     Add-Achado -Categoria 'Rede / Internet' -Severidade 'Critico' -Penalidade 15 `
         -Titulo "Falha de conectividade em $provedoresFalhos de 3 provedores brasileiros" `
-        -CausaRaiz "Sem rota para internet, DNS mal configurado ou bloqueio de firewall/operadora." `
-        -CorrecaoSugerida "Testar DNS manual (1.1.1.1 / 8.8.8.8), reiniciar ONT/roteador e verificar status do link com a operadora."
+        -CausaRaiz "Sem rota para internet, bloqueio ICMP na VPN, DNS mal configurado ou falha na operadora." `
+        -CorrecaoSugerida "Verificar rotas da VPN (Split Tunnel), testar DNS manual (1.1.1.1 / 8.8.8.8) e validar link local."
+} elseif ($perdaMaximaExterna -gt 0) {
+    Add-Achado -Categoria 'Rede / Estabilidade' -Severidade 'Alerta' -Penalidade 10 `
+        -Titulo "Perda de pacotes detectada na internet ($perdaMaximaExterna% de perda)" `
+        -CausaRaiz "Sinal Wi-Fi instavel, retransmissao no tunel VPN, cabo de rede com ruido ou oscilacao na operadora." `
+        -CorrecaoSugerida "Validar se a perda ocorre no Gateway local ou apenas atraves do tunel VPN."
+} elseif ($jitterMaximoExterno -ge $limiteJitter) {
+    Add-Achado -Categoria 'Rede / Latencia' -Severidade 'Otimizacao' -Penalidade 5 `
+        -Titulo "Oscilacao elevada de latencia (Jitter de $jitterMaximoExterno ms)" `
+        -CausaRaiz "Variacao no tempo de resposta (Bufferbloat no roteador, Wi-Fi congestionado ou overhead de VPN)." `
+        -CorrecaoSugerida "Priorizar conexao cabeada (Cat5e/Cat6) ou Wi-Fi 5 GHz."
 }
 
-$ipPublicoTexto  = 'Sem acesso externo'
-$velocidadeTexto = 'N/D'
-$mbpsMedido      = 0
+# IP Publico / Operadora
+$ipPublicoTexto = 'Sem acesso externo'
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $ipInfo = Invoke-RestMethod -Uri 'https://ipinfo.io/json' -TimeoutSec 4 -ErrorAction Stop
@@ -789,18 +819,60 @@ try {
     } catch {}
 }
 
-try {
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $testeDl = Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=5000000' -UseBasicParsing -TimeoutSec 6 -ErrorAction Stop
-    $sw.Stop()
-    if ($testeDl.Content.Length -gt 0 -and $sw.Elapsed.TotalSeconds -gt 0) {
-        $megabits = ($testeDl.Content.Length * 8) / 1000000
-        $mbpsMedido = [math]::Round($megabits / $sw.Elapsed.TotalSeconds, 1)
-        $velocidadeTexto = "$mbpsMedido Mbps (amostra 5 MB via Cloudflare SP)"
-    }
-} catch {
-    $velocidadeTexto = 'Indisponivel / Bloqueado pelo Firewall'
+$statusVpnTexto = if ($vpnAtiva) {
+    "Ativa ($($vpnNomes -join ', ')) - Trafego sujeito a criptografia/roteamento do tunel"
+} else {
+    "Nao detectada (Conexao direta com a operadora)"
 }
+
+# Teste de Download (15 MB via Cloudflare Brasil SP)
+$downloadMbps  = 0
+$downloadTexto = 'Indisponivel / Bloqueado'
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $swDl = [System.Diagnostics.Stopwatch]::StartNew()
+    $respDl = Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=15000000' -UseBasicParsing -TimeoutSec 12 -ErrorAction Stop
+    $swDl.Stop()
+    if ($respDl.Content.Length -gt 0 -and $swDl.Elapsed.TotalSeconds -gt 0) {
+        $bitsDl = [double]$respDl.Content.Length * 8.0
+        $downloadMbps = [math]::Round(($bitsDl / 1000000.0) / $swDl.Elapsed.TotalSeconds, 1)
+        $tempoDlSeg = [math]::Round($swDl.Elapsed.TotalSeconds, 2)
+        $downloadTexto = "$downloadMbps Mbps (15 MB em ${tempoDlSeg}s)"
+    }
+} catch {}
+
+# Teste de Upload (5 MB via Cloudflare Brasil SP)
+$uploadMbps  = 0
+$uploadTexto = 'Indisponivel / Bloqueado'
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $bytesUpload = New-Object byte[] 5000000
+    (New-Object System.Random).NextBytes($bytesUpload)
+    $swUp = [System.Diagnostics.Stopwatch]::StartNew()
+    $null = Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__up' -Method Post -Body $bytesUpload -ContentType 'application/octet-stream' -UseBasicParsing -TimeoutSec 15 -ErrorAction Stop
+    $swUp.Stop()
+    if ($swUp.Elapsed.TotalSeconds -gt 0) {
+        $bitsUp = [double]$bytesUpload.Length * 8.0
+        $uploadMbps = [math]::Round(($bitsUp / 1000000.0) / $swUp.Elapsed.TotalSeconds, 1)
+        $tempoUpSeg = [math]::Round($swUp.Elapsed.TotalSeconds, 2)
+        $uploadTexto = "$uploadMbps Mbps (5 MB em ${tempoUpSeg}s)"
+    }
+} catch {}
+
+if ($downloadMbps -gt 0 -and $downloadMbps -lt 10 -and -not $vpnAtiva) {
+    Add-Achado -Categoria 'Rede / Velocidade' -Severidade 'Alerta' -Penalidade 8 `
+        -Titulo "Velocidade de Download muito baixa ($downloadMbps Mbps)" `
+        -CausaRaiz "Link limitado, interferencia grave no Wi-Fi 2.4 GHz ou consumo de banda em segundo plano." `
+        -CorrecaoSugerida "Verificar plano contratado com a operadora, testar via cabo de rede e checar atualizacoes do Windows em andamento."
+}
+if ($uploadMbps -gt 0 -and $uploadMbps -lt 3 -and -not $vpnAtiva) {
+    Add-Achado -Categoria 'Rede / Velocidade' -Severidade 'Alerta' -Penalidade 6 `
+        -Titulo "Velocidade de Upload muito baixa ($uploadMbps Mbps)" `
+        -CausaRaiz "Saturacao no envio de dados (backup em nuvem ativo) ou limitacao assimetrica do link." `
+        -CorrecaoSugerida "Pausar sincronizacao de OneDrive/Google Drive durante testes e validar o upload contratado."
+}
+
+$velocidadeResumoTexto = "Down: $downloadMbps Mbps | Up: $uploadMbps Mbps"
 
 # ============================================================
 # 6. Softwares e Relatorios
@@ -879,8 +951,13 @@ try {
         WifiConectado     = $wifiDetectado
         WifiSsid          = $wifiSsid
         WifiSinalPct      = $wifiSinalPct
+        VpnAtiva          = $vpnAtiva
         IpPublico         = $ipPublicoTexto
-        VelocidadeMbps    = $mbpsMedido
+        DownloadMbps      = $downloadMbps
+        UploadMbps        = $uploadMbps
+        LatenciaMs        = $latenciaMediaExterna
+        JitterMaxMs       = $jitterMaximoExterno
+        PerdaPacotesPct   = $perdaMaximaExterna
         HealthScore       = $scoreGeral
         TotalSoftwares    = $softwares.Count
         Diagnosticos      = $achadosOcultos
@@ -905,9 +982,9 @@ $kpiHtml = @"
         <div class="kpi-sub">$cpuCores</div>
     </div>
     <div class="kpi-card">
-        <div class="kpi-label">Estabilidade (30 dias)</div>
-        <div class="kpi-value">$qtdBsod BSOD / $($dispComErro.Count) Drivers</div>
-        <div class="kpi-sub">Uptime: $(Get-HtmlEnc $uptimeTexto)</div>
+        <div class="kpi-label">Internet (Cloudflare SP)</div>
+        <div class="kpi-value">$downloadMbps / $uploadMbps Mbps</div>
+        <div class="kpi-sub">Ping: ${latenciaMediaExterna}ms &bull; Perda: ${perdaMaximaExterna}%</div>
     </div>
 "@
 
@@ -969,16 +1046,19 @@ $corpoHtml = @"
     </div>
 
     <div class="section">
-        <h2>6. Teste de Conectividade (3 Provedores no Brasil)</h2>
+        <h2>6. Teste Completo de Internet (Download, Upload, Lat&ecirc;ncia &amp; Perda de Pacotes)</h2>
         <table>
             <tbody>
-                <tr><td style="width:230px;"><strong>IP P&uacute;blico / Operadora</strong></td><td>$(Get-HtmlEnc $ipPublicoTexto)</td></tr>
-                <tr><td><strong>Velocidade de Download (BR)</strong></td><td>$(Get-HtmlEnc $velocidadeTexto)</td></tr>
+                <tr><td style="width:230px;"><strong>Conex&atilde;o VPN</strong></td><td>$(Get-HtmlEnc $statusVpnTexto)</td></tr>
+                <tr><td><strong>IP P&uacute;blico / Operadora</strong></td><td>$(Get-HtmlEnc $ipPublicoTexto)</td></tr>
+                <tr><td><strong>Velocidade de Download (BR)</strong></td><td><strong>$(Get-HtmlEnc $downloadTexto)</strong></td></tr>
+                <tr><td><strong>Velocidade de Upload (BR)</strong></td><td><strong>$(Get-HtmlEnc $uploadTexto)</strong></td></tr>
+                <tr><td><strong>Resumo Banda (Down / Up)</strong></td><td>$(Get-HtmlEnc $velocidadeResumoTexto)</td></tr>
             </tbody>
         </table>
         <br>
         <table>
-            <thead><tr><th>Provedor / Backbone Testado</th><th>Servidor</th><th>Lat&ecirc;ncia / Jitter / Perda</th><th>Status</th></tr></thead>
+            <thead><tr><th>Provedor / Backbone Testado</th><th>Servidor</th><th>Lat&ecirc;ncia &amp; Jitter</th><th>Perda de Pacotes</th><th>Status</th></tr></thead>
             <tbody>$($pingHtml -join "`n")</tbody>
         </table>
     </div>
@@ -1065,6 +1145,3 @@ if (-not $SemPausaFinal) {
     Write-Host 'Pressione qualquer tecla para voltar...' -ForegroundColor DarkGray
     try { [void][Console]::ReadKey($true) } catch {}
 }
-$destino = "$env:USERPROFILE\Desktop\Inventario-Bancada.ps1"
-Set-Content -LiteralPath $destino -Value $codigo -Encoding UTF8
-Write-Host "Arquivo salvo limpo em: $destino" -ForegroundColor Green
