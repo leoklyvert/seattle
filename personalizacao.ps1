@@ -457,10 +457,3 @@ Write-Host ""
 Write-Host "Versao do modulo: $VersaoPersonalizacao" -ForegroundColor Cyan
 Write-Host ""
 
-Write-Host "O computador sera reiniciado em 60 segundos." -ForegroundColor Yellow
-Write-Host ""
-Write-Host "Para cancelar o reinicio, execute:" -ForegroundColor DarkGray
-Write-Host "shutdown.exe /a" -ForegroundColor DarkGray
-Write-Host ""
-
-shutdown.exe /r /t 60
