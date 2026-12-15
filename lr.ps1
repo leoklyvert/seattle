@@ -18,6 +18,7 @@ $UrlPersonalizacao = "$GitHubBase/personalizacao.ps1"
 $UrlProgramas      = "$GitHubBase/programas.ps1"
 $UrlOffice         = "$GitHubBase/office.ps1"
 $UrlBackup         = "$GitHubBase/backup.ps1"
+$UrlComputadorNovo = "$GitHubBase/computador-novo.ps1"
 
 $UrlInventario = "$GitHubBase/SeattleInventory_V1.0.ps1"
 
@@ -217,6 +218,10 @@ function Configurar-PastaReservada {
 
 function Executar-Inventario {
 
+    param(
+        [switch]$SemPausaFinal
+    )
+
     $ArquivoTemporario = $null
 
     try {
@@ -323,6 +328,83 @@ function Executar-Inventario {
                 -ErrorAction SilentlyContinue
         }
 
+        if (-not $SemPausaFinal) {
+            Pausar
+        }
+    }
+}
+
+
+# ------------------------------------------------------------
+# COMPUTADOR NOVO (SETUP INICIAL)
+# ------------------------------------------------------------
+
+function Executar-Computador-Novo {
+
+    try {
+
+        Write-Host ""
+        Write-Host "============================================================" -ForegroundColor Cyan
+        Write-Host "             CONFIGURACAO - COMPUTADOR NOVO" -ForegroundColor Cyan
+        Write-Host "============================================================" -ForegroundColor Cyan
+        Write-Host ""
+        Write-Host "Computador: $env:COMPUTERNAME" -ForegroundColor Gray
+        Write-Host ""
+        Write-Host "Escolha como deseja prosseguir:" -ForegroundColor Yellow
+        Write-Host ""
+        Write-Host "1 - Executar script dedicado (computador-novo.ps1)"
+        Write-Host "2 - Executar sequencia padrao (Personalizacao -> Programas -> Office -> Manutencao -> Inventario)"
+        Write-Host "0 - Cancelar e voltar ao menu"
+        Write-Host ""
+
+        $Escolha = [System.Console]::ReadKey($true).KeyChar
+
+        switch ($Escolha) {
+
+            "1" {
+                Executar-Modulo `
+                    -Url $UrlComputadorNovo `
+                    -Nome "Computador Novo"
+            }
+
+            "2" {
+                $Etapas = @(
+                    @{ Nome = "Personalizacao"; Url = $UrlPersonalizacao }
+                    @{ Nome = "Programas";      Url = $UrlProgramas }
+                    @{ Nome = "Office";         Url = $UrlOffice }
+                    @{ Nome = "Manutencao";     Url = $UrlManutencao }
+                )
+
+                foreach ($Etapa in $Etapas) {
+                    Write-Host ""
+                    Write-Host ">>> Etapa: $($Etapa.Nome)" -ForegroundColor Cyan
+                    Executar-Modulo -Url $Etapa.Url -Nome $Etapa.Nome
+                }
+
+                Write-Host ""
+                Write-Host ">>> Etapa final: Inventario completo" -ForegroundColor Cyan
+                Executar-Inventario -SemPausaFinal
+
+                Write-Host ""
+                Write-Host "============================================================" -ForegroundColor Green
+                Write-Host "       SETUP DE COMPUTADOR NOVO CONCLUIDO" -ForegroundColor Green
+                Write-Host "============================================================" -ForegroundColor Green
+                Pausar
+            }
+
+            "0" {
+                return
+            }
+        }
+    }
+    catch {
+
+        Write-Host ""
+        Write-Host "ERRO NA ROTINA DE COMPUTADOR NOVO" -ForegroundColor Red
+        Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
+        Write-Host $_.Exception.Message -ForegroundColor Red
+        Write-Host ""
+
         Pausar
     }
 }
@@ -375,6 +457,7 @@ function Menu-Principal {
         Write-Host "6 - Backup e restauracao"
         Write-Host "7 - Inventario completo"
         Write-Host "8 - Ativacao do Windows"
+        Write-Host "9 - Computador Novo"
         Write-Host "0 - Sair"
         Write-Host ""
 
@@ -432,6 +515,11 @@ function Menu-Principal {
             "8" {
 
                 Ativar-Windows
+            }
+
+            "9" {
+
+                Executar-Computador-Novo
             }
 
             "0" {
