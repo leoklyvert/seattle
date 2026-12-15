@@ -1,12 +1,15 @@
 # ============================================================
 # LR TECNOLOGIA
 # Instalação e Atualização de Programas
+# Versao: 1.4.0 | Atualizado: 2026-12-15
 # ============================================================
+
+$VersaoScript = "1.4.0"
 
 Write-Host ""
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host "           LR TECNOLOGIA" -ForegroundColor Cyan
-Write-Host "      INSTALAÇÃO DE PROGRAMAS" -ForegroundColor Cyan
+Write-Host "  INSTALAÇÃO DE PROGRAMAS (v$VersaoScript)" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -17,52 +20,64 @@ Write-Host ""
 Write-Host "Iniciando instalação dos programas..." -ForegroundColor Yellow
 Write-Host ""
 
-# WhatsApp Beta
-Write-Host "[1/13] Instalando WhatsApp Beta..." -ForegroundColor White
+# WhatsApp Desktop
+Write-Host "[1/15] Instalando WhatsApp Desktop..." -ForegroundColor White
 winget install --id=9NKSQGP7F2NH --source=msstore --exact --accept-package-agreements --accept-source-agreements
 
 # VLC Media Player
-Write-Host "[2/13] Instalando VLC Media Player..." -ForegroundColor White
+Write-Host "[2/15] Instalando VLC Media Player..." -ForegroundColor White
 winget install --id=VideoLAN.VLC --source=winget --exact --silent --accept-package-agreements --accept-source-agreements
 
 # CPUID HWMonitor
-Write-Host "[4/13] Instalando CPUID HWMonitor..." -ForegroundColor White
+Write-Host "[3/15] Instalando CPUID HWMonitor..." -ForegroundColor White
 winget install --id=CPUID.HWMonitor --source=winget --exact --silent --accept-package-agreements --accept-source-agreements
 
 # AnyDesk
-Write-Host "[5/13] Instalando AnyDesk..." -ForegroundColor White
+Write-Host "[4/15] Instalando AnyDesk..." -ForegroundColor White
 winget install --id=AnyDesk.AnyDesk -e --silent
 
 # 7-Zip
-Write-Host "[6/13] Instalando 7-Zip..." -ForegroundColor White
+Write-Host "[5/15] Instalando 7-Zip..." -ForegroundColor White
 winget install --id=7zip.7zip -e --silent
 
 # Mozilla Firefox
-Write-Host "[7/13] Instalando Mozilla Firefox..." -ForegroundColor White
+Write-Host "[6/15] Instalando Mozilla Firefox..." -ForegroundColor White
 winget install --id=Mozilla.Firefox -e --silent
 
 # Google Chrome
-Write-Host "[8/13] Instalando Google Chrome..." -ForegroundColor White
+Write-Host "[7/15] Instalando Google Chrome..." -ForegroundColor White
 winget install --id=Google.Chrome -e --silent
 
 # Adobe Acrobat Reader
-Write-Host "[9/13] Instalando Adobe Acrobat Reader..." -ForegroundColor White
+Write-Host "[8/15] Instalando Adobe Acrobat Reader..." -ForegroundColor White
 winget install --id=Adobe.Acrobat.Reader.64-bit -e --silent
 
-# Java x86
-Write-Host "[10/13] Instalando Java x86..." -ForegroundColor White
+# Java x86 (somente 32 bits)
+Write-Host "[9/15] Instalando Java x86..." -ForegroundColor White
 winget install --id=Oracle.JavaRuntimeEnvironment --architecture x86 -e --silent
 
+# Visual C++ Redistributable AIO
+Write-Host "[10/15] Instalando Visual C++ Redistributable AIO..." -ForegroundColor White
+winget install --id=abbodi1406.vcredist -e --silent --accept-package-agreements --accept-source-agreements
+
+# .NET Desktop Runtime 8
+Write-Host "[11/15] Instalando .NET Desktop Runtime 8..." -ForegroundColor White
+winget install --id=Microsoft.DotNet.DesktopRuntime.8 -e --silent --accept-package-agreements --accept-source-agreements
+
 # Driver Booster
-Write-Host "[11/13] Instalando Driver Booster..." -ForegroundColor White
+Write-Host "[12/15] Instalando Driver Booster..." -ForegroundColor White
 winget install --id=IObit.DriverBooster -e --silent
 
+# ShareX (Captura de tela)
+Write-Host "[13/15] Instalando ShareX..." -ForegroundColor White
+winget install --id=ShareX.ShareX -e --silent --accept-package-agreements --accept-source-agreements
+
 # Lightshot
-Write-Host "[12/13] Instalando Lightshot..." -ForegroundColor White
+Write-Host "[14/15] Instalando Lightshot..." -ForegroundColor White
 winget install --id=Skillbrains.Lightshot -e --silent
 
 # Zoom
-Write-Host "[13/13] Instalando Zoom..." -ForegroundColor White
+Write-Host "[15/15] Instalando Zoom..." -ForegroundColor White
 winget install --id=Zoom.Zoom -e --silent --accept-package-agreements --accept-source-agreements
 
 
@@ -136,7 +151,7 @@ Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | ForEach-Object {
 # 5. Criar Ponto de Restauração inicial limpo
 Write-Host "Criando ponto de restauração inicial..." -ForegroundColor White
 Enable-ComputerRestore -Drive "C:\" -ErrorAction SilentlyContinue
-Checkpoint-Computer -Description "LR Tecnologia - Pos-Formatacao" -RestorePointType "MODIFY_SETTINGS" -ErrorAction SilentlyContinue
+Checkpoint-Computer -Description "LR Tecnologia - Pos-Formatacao v$VersaoScript" -RestorePointType "MODIFY_SETTINGS" -ErrorAction SilentlyContinue
 
 
 # ============================================================
@@ -145,6 +160,6 @@ Checkpoint-Computer -Description "LR Tecnologia - Pos-Formatacao" -RestorePointT
 
 Write-Host ""
 Write-Host "============================================" -ForegroundColor Green
-Write-Host "       OPERAÇÃO CONCLUÍDA" -ForegroundColor Green
+Write-Host "       OPERAÇÃO CONCLUÍDA (v$VersaoScript)" -ForegroundColor Green
 Write-Host "============================================" -ForegroundColor Green
 Write-Host ""
