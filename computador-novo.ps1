@@ -235,7 +235,29 @@ function Executar-SetupComputadorNovo {
             }
         }
     }
+# ============================================================
+# WINDOWS UPDATE: ATUALIZAÇÕES RECENTES, OUTROS PRODUTOS E BUSCA
+# ============================================================
 
+Write-Host "Configurando opções do Windows Update..." -ForegroundColor Cyan
+
+# 1. "Obtenha as atualizações mais recentes assim que elas estiverem disponíveis"
+$UxSettingsPath = "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
+New-Item -Path $UxSettingsPath -Force | Out-Null
+Set-ItemProperty -Path $UxSettingsPath -Name "IsContinuousInnovationOptedIn" -Type DWord -Value 1 -ErrorAction SilentlyContinue
+
+# 2. "Receba atualizações para outros produtos Microsoft" (Microsoft Update Service ID)
+try {
+    $ServiceManager = New-Object -ComObject "Microsoft.Update.ServiceManager"
+    $ServiceManager.ClientApplicationID = "LR Tecnologia"
+    $null = $ServiceManager.AddService2("7971f918-a847-4430-9279-4a52d1efe18d", 7, "")
+}
+catch {
+    Write-Host "Aviso ao registrar serviço Microsoft Update: $($_.Exception.Message)" -ForegroundColor Yellow
+}
+
+# 3. "Me atualize" (inicia verificação de atualizações imediatamente)
+Start-Process -FilePath "$env:SystemRoot\System32\UsoClient.exe" -ArgumentList "StartInteractiveScan" -WindowStyle Hidden -ErrorAction SilentlyContinue
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Green
     Write-Host "   TODAS AS ROTINAS DE COMPUTADOR NOVO FORAM PROCESSADAS" -ForegroundColor Green
