@@ -1,12 +1,14 @@
 # ============================================================
 # SEATTLE - LR TECNOLOGIA
 # Modulo: computador-novo.ps1 (Execucao 100% sem interacao)
+# Versao: 1.1.0 | Atualizado: 2026-12-15
 # Criado e desenvolvido por Leonardo M. Batista
 # ============================================================
 
 $ErrorActionPreference = "Continue"
 $ConfirmPreference     = "None"
 $ProgressPreference    = "SilentlyContinue"
+$VersaoScript          = "1.1.0"
 
 # ------------------------------------------------------------
 # CONFIGURACAO DE ORIGENS
@@ -56,7 +58,7 @@ function Escrever-Log {
     }
 
     $Timestamp = Get-Date -Format "HH:mm:ss"
-    Write-Host "[$Timestamp] $Mensagem" -ForegroundColor $Cor
+    Write-Host "[$Timestamp] [v$VersaoScript] $Mensagem" -ForegroundColor $Cor
 }
 
 function Obter-CodigoRemoto {
@@ -181,6 +183,46 @@ function Invocar-FuncaoSemInteracao {
     }
 }
 
+function Configurar-WindowsUpdate {
+    Write-Host ""
+    Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
+    Escrever-Log "Configurando opcoes do Windows Update..." -Nivel "Info"
+    Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
+
+    # 1. "Obtenha as atualizações mais recentes assim que elas estiverem disponíveis"
+    try {
+        $UxSettingsPath = "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
+        if (-not (Test-Path -LiteralPath $UxSettingsPath)) {
+            New-Item -Path $UxSettingsPath -Force | Out-Null
+        }
+        Set-ItemProperty -Path $UxSettingsPath -Name "IsContinuousInnovationOptedIn" -Type DWord -Value 1 -ErrorAction Stop
+        Escrever-Log "Atualizacoes mais recentes assim que disponiveis: ATIVADO." -Nivel "Sucesso"
+    }
+    catch {
+        Escrever-Log "Falha ao ativar atualizacoes recentes: $($_.Exception.Message)" -Nivel "Erro"
+    }
+
+    # 2. "Receba atualizações para outros produtos Microsoft" (Microsoft Update Service ID)
+    try {
+        $ServiceManager = New-Object -ComObject "Microsoft.Update.ServiceManager"
+        $ServiceManager.ClientApplicationID = "LR Tecnologia"
+        $null = $ServiceManager.AddService2("7971f918-a847-4430-9279-4a52d1efe18d", 7, "")
+        Escrever-Log "Atualizacoes para outros produtos Microsoft: ATIVADO." -Nivel "Sucesso"
+    }
+    catch {
+        Escrever-Log "Aviso ao registrar servico Microsoft Update: $($_.Exception.Message)" -Nivel "Aviso"
+    }
+
+    # 3. "Me atualize" (inicia verificação de atualizações imediatamente)
+    try {
+        Start-Process -FilePath "$env:SystemRoot\System32\UsoClient.exe" -ArgumentList "StartInteractiveScan" -WindowStyle Hidden -ErrorAction Stop
+        Escrever-Log "Verificacao imediata de atualizacoes iniciada." -Nivel "Sucesso"
+    }
+    catch {
+        Escrever-Log "Aviso ao iniciar verificacao de atualizacoes: $($_.Exception.Message)" -Nivel "Aviso"
+    }
+}
+
 # ------------------------------------------------------------
 # PIPELINE PRINCIPAL (SEM INTERACAO)
 # ------------------------------------------------------------
@@ -188,7 +230,7 @@ function Invocar-FuncaoSemInteracao {
 function Executar-SetupComputadorNovo {
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Cyan
-    Write-Host "     SEATTLE - COMPUTADOR NOVO (MODO SEM INTERACAO)" -ForegroundColor Cyan
+    Write-Host "     SEATTLE - COMPUTADOR NOVO (v$VersaoScript - SEM INTERACAO)" -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
     Write-Host ""
 
@@ -235,29 +277,9 @@ function Executar-SetupComputadorNovo {
             }
         }
     }
-# ============================================================
-# WINDOWS UPDATE: ATUALIZAÇÕES RECENTES, OUTROS PRODUTOS E BUSCA
-# ============================================================
 
-Write-Host "Configurando opções do Windows Update..." -ForegroundColor Cyan
+    Configurar-WindowsUpdate
 
-# 1. "Obtenha as atualizações mais recentes assim que elas estiverem disponíveis"
-$UxSettingsPath = "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
-New-Item -Path $UxSettingsPath -Force | Out-Null
-Set-ItemProperty -Path $UxSettingsPath -Name "IsContinuousInnovationOptedIn" -Type DWord -Value 1 -ErrorAction SilentlyContinue
-
-# 2. "Receba atualizações para outros produtos Microsoft" (Microsoft Update Service ID)
-try {
-    $ServiceManager = New-Object -ComObject "Microsoft.Update.ServiceManager"
-    $ServiceManager.ClientApplicationID = "LR Tecnologia"
-    $null = $ServiceManager.AddService2("7971f918-a847-4430-9279-4a52d1efe18d", 7, "")
-}
-catch {
-    Write-Host "Aviso ao registrar serviço Microsoft Update: $($_.Exception.Message)" -ForegroundColor Yellow
-}
-
-# 3. "Me atualize" (inicia verificação de atualizações imediatamente)
-Start-Process -FilePath "$env:SystemRoot\System32\UsoClient.exe" -ArgumentList "StartInteractiveScan" -WindowStyle Hidden -ErrorAction SilentlyContinue
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Green
     Write-Host "   TODAS AS ROTINAS DE COMPUTADOR NOVO FORAM PROCESSADAS" -ForegroundColor Green
